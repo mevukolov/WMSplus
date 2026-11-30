@@ -1974,6 +1974,228 @@
         .shift-list-title { margin: 0 0 8px; color: #242038; font-weight: 900; }
         .shift-list-row { display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid #f1f5f9; padding: 7px 0; color: #334155; font-size: 13px; }
         .actualize-step { margin-top: 14px; display: grid; gap: 12px; }
+        #actualizeTasksModal {
+            --actualize-spring: cubic-bezier(.25, 1.48, .48, 1);
+            --actualize-slide: cubic-bezier(.22, .85, .3, 1);
+        }
+        #actualizeTasksModal .actualize-drawer {
+            box-sizing: border-box;
+            min-height: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+        .actualize-drawer-head {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 20px 20px 14px;
+        }
+        .actualize-drawer-head .work-title {
+            flex: 1;
+            min-width: 0;
+            font-size: clamp(19px, 4vw, 24px);
+            line-height: 1.12;
+            letter-spacing: -.025em;
+        }
+        .actualize-drawer-head .btn-square { flex: none; }
+        .actualize-drawer-back:not([hidden]) { animation: actualizeStepPop .32s var(--actualize-spring) both; }
+        .actualize-drawer-body { display: grid; grid-template-rows: minmax(min-content, 1fr); overflow-x: hidden; overscroll-behavior: contain; padding: 12px 20px; }
+        .actualize-drawer-body[data-view="menu"] { grid-template-rows: minmax(368px, 1fr); padding-block: 4px 20px; }
+        .actualize-drawer [hidden] { display: none !important; }
+        .actualize-choices { display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 12px; }
+        .actualize-choice {
+            isolation: isolate;
+            display: grid;
+            grid-template-rows: minmax(0, 1fr) auto;
+            justify-items: stretch;
+            gap: 8px;
+            padding: 12px 16px 14px;
+            min-width: 0;
+            overflow: hidden;
+            border: 1px solid #dfd5fc;
+            border-radius: 22px;
+            background: radial-gradient(ellipse at 52% 30%, #f9f5ff 0%, transparent 66%), linear-gradient(145deg, #e7dafa, #f4edff 64%, #ede4ff);
+            color: var(--accent-dark);
+            font: inherit;
+            cursor: pointer;
+            text-align: left;
+            transition: transform .31s var(--actualize-spring), border-color .2s ease, box-shadow .25s ease;
+        }
+        .actualize-choice-carrier {
+            border-color: #ded7fa;
+            background: radial-gradient(ellipse at 50% 32%, #fbf9ff 0%, transparent 65%), linear-gradient(145deg, #e8e0ff, #f2eeff 65%, #e4ddfb);
+        }
+        .actualize-choices:not([hidden]) .actualize-choice { animation: actualizeChoiceIn .48s var(--actualize-spring) both; }
+        .actualize-choices:not([hidden]) .actualize-choice:nth-child(2) { animation-delay: 55ms; }
+        .actualize-choice-art {
+            align-self: center;
+            justify-self: center;
+            display: block;
+            width: min(100%, 328px);
+            height: 100%;
+            min-height: 0;
+            max-height: 258px;
+            object-fit: contain;
+            pointer-events: none;
+            transition: transform .43s var(--actualize-spring);
+        }
+        .actualize-choice-label {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            font-size: clamp(18px, 4vw, 23px);
+            font-weight: 900;
+            line-height: 1.1;
+            letter-spacing: -.025em;
+        }
+        .actualize-choice-arrow {
+            flex: none;
+            display: grid;
+            place-items: center;
+            width: 38px;
+            height: 38px;
+            border-radius: 14px;
+            background: #fff;
+            color: var(--accent);
+            font-size: 21px;
+            font-weight: 750;
+            transition: transform .32s var(--actualize-spring), color .2s ease, background .2s ease;
+        }
+        @media (hover: hover) {
+            .actualize-choice:hover { transform: translateY(-2px); border-color: #bdabf9; box-shadow: 0 8px 20px rgba(98,60,234,.15); }
+            .actualize-choice:hover .actualize-choice-art { transform: translateY(-4px) scale(1.045) rotate(-1.5deg); }
+            .actualize-choice:hover .actualize-choice-arrow { transform: translateX(2px); background: var(--accent); color: #fff; }
+        }
+        .actualize-choice:active { transform: scale(.972); }
+        .actualize-drawer :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .actualize-choice:focus-visible { outline-offset: -3px; }
+        .actualize-drawer :is(h3, h4)[tabindex="-1"]:focus { outline: none; }
+        .actualize-workflow:not([hidden]) { display: flex; flex-direction: column; justify-content: center; min-width: 0; animation: actualizeWorkflowIn .36s var(--actualize-spring) both; }
+        .actualize-file-loader:focus { outline: none; }
+        .actualize-timeline {
+            --actualize-rail: 46px;
+            list-style: none;
+            position: relative;
+            display: grid;
+            margin: 0;
+            padding: 6px 0;
+        }
+        .actualize-stage {
+            position: relative;
+            display: grid;
+            grid-template-columns: var(--actualize-rail) minmax(0, 1fr);
+            align-items: start;
+            gap: 8px;
+            min-height: 53px;
+        }
+        .actualize-stage:last-child { min-height: 30px; }
+        .actualize-stage:not(:last-child)::before {
+            content: "";
+            position: absolute;
+            width: 2px;
+            inset: 15px auto -15px calc(var(--actualize-rail) / 2 - 1px);
+            background: #e3dbf8;
+            transition: background .25s ease;
+        }
+        .actualize-stage.is-complete::before { background: #b49bf5; }
+        .actualize-stage-number {
+            z-index: 1;
+            display: grid;
+            place-items: center;
+            justify-self: center;
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            background: #eee8fb;
+            color: #63528d;
+            font-size: 13px;
+            font-weight: 850;
+            box-shadow: 0 0 0 4px var(--card, #fff);
+            transition: transform .39s var(--actualize-spring), color .22s ease, background .22s ease, box-shadow .22s ease;
+        }
+        .actualize-stage.is-complete .actualize-stage-number { background: #dfd2fa; color: #5537b4; }
+        .actualize-stage[aria-current="step"] .actualize-stage-number {
+            transform: translateY(4px) scale(1.34);
+            background: var(--accent);
+            color: #fff;
+            box-shadow: 0 0 0 4px #f1ebff, 0 4px 12px rgba(98,60,234,.25);
+        }
+        .actualize-stage-content {
+            display: grid;
+            grid-template-rows: 0fr;
+            opacity: 0;
+            transform: translateY(8px) scale(.985);
+            transform-origin: top left;
+            transition: grid-template-rows .36s var(--actualize-slide), opacity .18s ease, transform .36s var(--actualize-spring);
+        }
+        .actualize-stage-clip { min-height: 0; overflow: hidden; }
+        .actualize-stage[aria-current="step"] .actualize-stage-content { grid-template-rows: 1fr; opacity: 1; transform: none; }
+        .actualize-stage-panel {
+            display: grid;
+            justify-items: start;
+            gap: 10px;
+            margin: 2px 4px 16px 3px;
+            padding: 15px;
+            border: 1px solid #e6def9;
+            border-radius: 18px;
+            background: #f8f5ff;
+        }
+        .actualize-stage:last-child .actualize-stage-panel { margin-bottom: 2px; }
+        .actualize-stage-panel h4,
+        .actualize-stage-panel p { margin: 0; overflow-wrap: anywhere; }
+        .actualize-stage-panel h4 { color: var(--accent-dark); font-size: clamp(16px, 4vw, 19px); line-height: 1.17; letter-spacing: -.02em; }
+        .actualize-stage-panel p { color: #504766; font-size: 13px; line-height: 1.42; }
+        .actualize-stage-panel a { color: var(--accent); font-weight: 780; text-underline-offset: 2px; }
+        .actualize-stage-panel .wizard-nav { flex-wrap: wrap; }
+        .actualize-stage-panel .btn { min-height: 40px; white-space: normal; }
+        .actualize-stage-panel .btn[aria-disabled="true"] { opacity: .65; cursor: progress; transform: none; }
+        .actualize-workflow .status-line { margin-top: 6px; overflow-wrap: anywhere; }
+        .actualize-workflow .status-line:empty { display: none; }
+        #actualizeCopyBreakdown { width: 100%; }
+        #actualizeCopyBreakdown:empty { display: none; }
+        .actualize-copy-summary { border: 1px solid #ccebdc; border-radius: 12px; background: #f0fbf5; color: #20563c; }
+        .actualize-copy-summary > summary { display: grid; gap: 6px; padding: 9px 11px; border-radius: 11px; cursor: pointer; list-style: none; }
+        .actualize-copy-summary > summary::-webkit-details-marker { display: none; }
+        .actualize-copy-summary > summary:is(:hover, :focus-visible) { background: #e5f6ed; }
+        .actualize-copy-summary > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+        .actualize-copy-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; }
+        .actualize-copy-check { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: #d5f2e2; color: #166534; font-size: 12px; font-weight: 850; }
+        .actualize-copy-heading-more { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; font-size: 11px; font-weight: 650; }
+        .actualize-copy-heading-more::after { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg); transition: transform .24s var(--actualize-spring); }
+        .actualize-copy-summary[open] .actualize-copy-heading-more::after { transform: translateY(1px) rotate(225deg); }
+        .actualize-copy-totals { display: flex; flex-wrap: wrap; gap: 3px 14px; align-items: baseline; font-size: 12px; }
+        .actualize-copy-totals strong { color: #174a33; font-size: 19px; font-weight: 850; font-variant-numeric: tabular-nums; line-height: 1.15; }
+        .actualize-copy-zones { display: grid; gap: 6px; max-height: 180px; overflow-y: auto; padding: 9px 11px; border-top: 1px solid #ccebdc; font-size: 12px; overflow-wrap: anywhere; }
+        .actualize-copy-carrier { display: flex; align-items: center; gap: 7px; padding: 6px 9px; }
+        .actualize-review:not([hidden]) { display: grid; gap: 10px; margin-top: 12px; }
+        #actualizeStatusCorrections:empty { display: none; }
+        .actualize-review > .btn { justify-self: start; }
+        .actualize-review .actualize-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .actualize-review .movement-row { grid-template-columns: minmax(0, 1fr) auto; }
+        .actualize-review .movement-change { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+        .actualize-review .movement-main { overflow-wrap: anywhere; }
+        @keyframes actualizeChoiceIn {
+            from { opacity: 0; scale: .96; translate: 0 12px; }
+            to { opacity: 1; scale: 1; translate: 0 0; }
+        }
+        @keyframes actualizeWorkflowIn { from { opacity: 0; translate: 12px 0; } to { opacity: 1; translate: 0 0; } }
+        @keyframes actualizeStepPop { from { opacity: 0; scale: .72; } to { opacity: 1; scale: 1; } }
+        @media (max-width: 480px) {
+            .actualize-drawer-head { padding: 16px 14px 12px; }
+            .actualize-drawer-body { padding-inline: 14px; padding-bottom: 14px; }
+            .actualize-choice { padding-inline: 13px; }
+            .actualize-timeline { --actualize-rail: 38px; }
+            .actualize-stage-panel { padding: 12px; }
+        }
+        @media (max-height: 560px) {
+            .actualize-drawer-body[data-view="menu"] { grid-template-rows: minmax(306px, 1fr); }
+            .actualize-choices { gap: 10px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #actualizeTasksModal, #actualizeTasksModal .actualize-drawer, #actualizeTasksModal .actualize-drawer *,
+            #actualizeTasksModal .actualize-stage::before { animation: none !important; transition: none !important; }
+        }
         .wizard-steps { display: flex; align-items: center; gap: 6px; }
         .wizard-steps span { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #eef0ff; border: 2px solid #dfe3fb; color: #7d84c9; font-weight: 900; font-size: 12px; transition: background .25s ease, border-color .25s ease, color .25s ease; flex: none; }
         .wizard-steps span.is-done { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -2674,53 +2896,122 @@
     </div>
 </section>
 
-<section id="actualizeTasksModal" class="tasks-flow-modal upload-work side-drawer-modal" aria-hidden="true">
-    <div class="tasks-flow-card tasks-flow-card-wide">
-        <div class="work-head">
-            <div>
-                <h3 class="work-title">Актуализировать активные задачи</h3>
-            </div>
+<section id="actualizeTasksModal" class="tasks-flow-modal upload-work side-drawer-modal" role="dialog" aria-modal="true" aria-labelledby="actualizeDrawerTitle" aria-hidden="true">
+    <div class="tasks-flow-card actualize-drawer">
+        <div class="actualize-drawer-head">
+            <button id="actualizeBackToMenu" class="btn btn-square actualize-drawer-back" type="button" aria-label="Вернуться к выбору сценария" hidden>←</button>
+            <h3 id="actualizeDrawerTitle" class="work-title" tabindex="-1">Актуализировать активные задачи</h3>
             <button id="closeActualizeTasks" class="btn btn-square" type="button" aria-label="Закрыть">×</button>
         </div>
-        <div class="actualize-step drawer-body-scroll">
-            <div class="wizard-steps" id="actualizeSteps"><span class="is-current">1</span><i></i><span>2</span><i></i><span>3</span></div>
-            <div id="actualizeStepsBody">
-                <div class="wizard-slide is-active" data-step="1">
-                    <p class="wizard-step-text">Шаг 1 · Скопируйте список активных ШК.</p>
-                    <button id="copyActiveShk" class="btn btn-rect" type="button">Скопировать список ШК</button>
-                </div>
-                <div class="wizard-slide" data-step="2">
-                    <p class="wizard-step-text">Шаг 2 · Пропустите ШК через отчёт «<a href="https://do-superset.wb.ru/superset/dashboard/report_043_1/" target="_blank" rel="noopener">043.1. Стоимость ШК (расширенный)</a>» в Superset.</p>
-                    <div class="wizard-nav">
-                        <button id="actualizeStep2Back" class="btn btn-outline" type="button">← Назад</button>
-                        <button id="actualizeStep2Next" class="btn btn-rect" type="button">Далее</button>
-                    </div>
-                </div>
-                <div class="wizard-slide" data-step="3">
-                    <p class="wizard-step-text">Шаг 3 · Загрузите полученный файл.</p>
-                    <div class="file-row">
-                        <label id="actualizeUploadLabel" class="btn btn-outline hidden" for="actualizeSupersetFile">Выбрать файл</label>
-                        <input id="actualizeSupersetFile" class="file-input" type="file" accept=".xlsx,.xls,.csv">
-                    </div>
-                    <div class="wizard-nav">
-                        <button id="actualizeStep3Back" class="btn btn-outline" type="button">← Назад</button>
-                    </div>
+        <div id="actualizeDrawerBody" class="actualize-drawer-body drawer-body-scroll">
+            <div class="actualize-choices" data-actualize-view="menu">
+                <button class="actualize-choice" data-actualize-mode="movement" type="button">
+                    <img class="actualize-choice-art" src="assets/actualization-movement.webp" alt="" draggable="false">
+                    <span class="actualize-choice-label">ШК с движением <span class="actualize-choice-arrow" aria-hidden="true">→</span></span>
+                </button>
+                <button class="actualize-choice actualize-choice-carrier" data-actualize-mode="carrier" type="button">
+                    <img class="actualize-choice-art" src="assets/actualization-shipment.webp" alt="" draggable="false">
+                    <span class="actualize-choice-label">Проверка отгрузки <span class="actualize-choice-arrow" aria-hidden="true">→</span></span>
+                </button>
+            </div>
+            <div class="actualize-workflow" data-actualize-view="movement" hidden>
+                <ol class="actualize-timeline" aria-label="Шаги актуализации">
+                    <li class="actualize-stage" data-actualize-stage="1" aria-current="step">
+                        <span class="actualize-stage-number" aria-hidden="true">1</span>
+                        <div class="actualize-stage-content"><div class="actualize-stage-clip">
+                            <div class="actualize-stage-panel">
+                                <h4 tabindex="-1">Скопируйте активные ШК</h4>
+                                <button id="copyActiveShk" class="btn btn-rect" type="button">Скопировать ШК</button>
+                            </div>
+                        </div></div>
+                    </li>
+                    <li class="actualize-stage" data-actualize-stage="2">
+                        <span class="actualize-stage-number" aria-hidden="true">2</span>
+                        <div class="actualize-stage-content" inert><div class="actualize-stage-clip">
+                            <div class="actualize-stage-panel">
+                                <h4 tabindex="-1">Проверьте ШК в Superset</h4>
+                                <p>Вставьте список в отчёт «<a href="https://do-superset.wb.ru/superset/dashboard/report_043_1/" target="_blank" rel="noopener">043.1. Стоимость ШК (расширенный)</a>» и выгрузите результат.</p>
+                                <div id="actualizeCopyBreakdown"></div>
+                                <div class="wizard-nav">
+                                    <button class="btn btn-outline" type="button" data-actualize-go="1">Назад</button>
+                                    <button class="btn btn-rect" type="button" data-actualize-go="3">Далее</button>
+                                </div>
+                            </div>
+                        </div></div>
+                    </li>
+                    <li class="actualize-stage" data-actualize-stage="3">
+                        <span class="actualize-stage-number" aria-hidden="true">3</span>
+                        <div class="actualize-stage-content" inert><div class="actualize-stage-clip">
+                            <div class="actualize-stage-panel">
+                                <h4 tabindex="-1">Загрузите отчёт Superset</h4>
+                                <p>Проверьте предложенные исправления статусов и закрытия задач.</p>
+                                <div class="wizard-nav">
+                                    <button class="btn btn-outline" type="button" data-actualize-go="2">Назад</button>
+                                    <button id="actualizeUploadLabel" class="btn btn-rect" type="button">Выбрать файл</button>
+                                </div>
+                                <input id="actualizeSupersetFile" class="file-input" type="file" accept=".xlsx,.xls,.csv">
+                            </div>
+                        </div></div>
+                    </li>
+                </ol>
+                <div id="actualizeStatus" class="status-line" role="status"></div>
+                <div id="actualizeReview" class="actualize-review" hidden>
+                    <div id="actualizeRoutingStatus" class="status-line" role="status"></div>
+                    <div id="actualizeStatusCorrections"></div>
+                    <button id="applyActualizationRouting" class="btn btn-outline" type="button" hidden>Обновить Superset и маршруты</button>
+                    <div id="actualizeResults"></div>
                 </div>
             </div>
-            <div id="actualizeStatus" class="status-line">Сначала скопируйте список активных ШК.</div>
-            <div id="actualizeCopyBreakdown"></div>
-            <div id="actualizeRoutingStatus" class="status-line" aria-live="polite"></div>
-            <button id="applyActualizationRouting" class="btn btn-outline" type="button" hidden>Обновить Superset и маршруты</button>
-            <div id="actualizeResults"></div>
-        </div>
-        <div class="actualize-step drawer-body-scroll" style="border-top:1px solid #e2e8f0; margin-top:4px; padding-top:16px;">
-            <p class="wizard-step-text">Проверить передачи на отгрузку · загрузите отчёт отгрузки -- совпавшие по номеру передачи активные задачи ПМ/Почта перейдут в "Завершено". Не привязано к конкретной выгрузке, можно в любой момент.</p>
-            <div class="file-row">
-                <button id="copyActualizePmCarrierTransfers" class="btn btn-outline" type="button">Скопировать номера передач</button>
-                <label id="actualizePmCarrierLabel" class="btn btn-outline" for="actualizePmCarrierFile">Загрузить проверку отгрузки</label>
-                <input id="actualizePmCarrierFile" class="file-input" type="file" accept=".xlsx,.xls,.csv">
+            <div class="actualize-workflow" data-actualize-view="carrier" hidden>
+                <ol class="actualize-timeline" aria-label="Шаги проверки отгрузки">
+                    <li class="actualize-stage" data-actualize-stage="1" aria-current="step">
+                        <span class="actualize-stage-number" aria-hidden="true">1</span>
+                        <div class="actualize-stage-content"><div class="actualize-stage-clip">
+                            <div class="actualize-stage-panel">
+                                <h4 tabindex="-1">Скопируйте номера передач</h4>
+                                <p>В список войдут активные передачи ПМ и Почты.</p>
+                                <div class="wizard-nav">
+                                    <button id="copyActualizePmCarrierTransfers" class="btn btn-rect" type="button">Скопировать номера</button>
+                                    <button class="btn btn-outline" type="button" data-actualize-go="3">Отчёт уже готов</button>
+                                </div>
+                            </div>
+                        </div></div>
+                    </li>
+                    <li class="actualize-stage" data-actualize-stage="2">
+                        <span class="actualize-stage-number" aria-hidden="true">2</span>
+                        <div class="actualize-stage-content" inert><div class="actualize-stage-clip">
+                            <div class="actualize-stage-panel">
+                                <h4 tabindex="-1">Выгрузите отчёт по передачам</h4>
+                                <p>Вставьте номера в отчёт проверки отгрузки и сохраните файл.</p>
+                                <div id="actualizeCarrierCopied" class="actualize-copy-summary actualize-copy-carrier" hidden>
+                                    <span class="actualize-copy-check" aria-hidden="true">✓</span>
+                                    <span class="actualize-copy-totals">Скопировано передач <strong id="actualizeCarrierCopiedCount"></strong></span>
+                                </div>
+                                <div class="wizard-nav">
+                                    <button class="btn btn-outline" type="button" data-actualize-go="1">Назад</button>
+                                    <button class="btn btn-rect" type="button" data-actualize-go="3">Далее</button>
+                                </div>
+                            </div>
+                        </div></div>
+                    </li>
+                    <li class="actualize-stage" data-actualize-stage="3">
+                        <span class="actualize-stage-number" aria-hidden="true">3</span>
+                        <div class="actualize-stage-content" inert><div class="actualize-stage-clip">
+                            <div class="actualize-stage-panel">
+                                <h4 tabindex="-1">Загрузите отчёт отгрузки</h4>
+                                <p>Совпавшие задачи по отгруженным передачам закроются сразу после загрузки.</p>
+                                <div class="wizard-nav">
+                                    <button class="btn btn-outline" type="button" data-actualize-go="2">Назад</button>
+                                    <button id="actualizePmCarrierLabel" class="btn btn-rect" type="button">Выбрать файл</button>
+                                </div>
+                                <input id="actualizePmCarrierFile" class="file-input" type="file" accept=".xlsx,.xls,.csv">
+                            </div>
+                        </div></div>
+                    </li>
+                </ol>
+                <div id="actualizePmCarrierStatus" class="status-line" role="status"></div>
             </div>
-            <div id="actualizePmCarrierStatus" class="status-line"></div>
+            <div id="actualizeFileLoader" class="actualize-file-loader" tabindex="-1" hidden></div>
         </div>
     </div>
 </section>

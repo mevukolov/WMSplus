@@ -1000,7 +1000,6 @@
             lastCheckedAt: null,
         },
         actualize: {
-            copied: false,
             rows: [],
             candidates: [],
             removedShks: new Set(),
@@ -5441,10 +5440,7 @@
         if (state.requests.sectionExpanded) renderRequestsTable(requestsGroupedRows());
     }
 
-    // Shared driver for the step-wizard modals (actualize/exclusion): swaps
-    // which .wizard-slide is visible and updates the numbered dots, same
-    // pattern as quick-no-shk's own step indicator, just themed for the
-    // light drawer modals instead of its full-screen dark UI.
+    // Horizontal progress indicator for the exclusion wizard.
     function setWizardStep(bodyId, stepsId, step) {
         const body = $(bodyId);
         if (body) {
@@ -5465,9 +5461,62 @@
         });
     }
 
-    function actualizeGoToStep(step) {
-        state.actualize.step = step;
-        setWizardStep("actualizeStepsBody", "actualizeSteps", step);
+    function renderActualizeDrawerView() {
+        const body = $("actualizeDrawerBody");
+        const view = body.dataset.view;
+        const loader = $("actualizeFileLoader");
+        const run = state.actualize;
+        const loading = (view === "movement" && run.parsing) || (view === "carrier" && run.carrierPending);
+        const focused = document.activeElement;
+        body.querySelectorAll("[data-actualize-view]").forEach((panel) => {
+            panel.hidden = loading || panel.dataset.actualizeView !== view;
+        });
+        if (loading && (loader.hidden || loader.dataset.view !== view)) {
+            const caption = view === "movement" ? "Проверяем файл Superset…" : "Проверяем отгрузку…";
+            loader.innerHTML = mobileCurveLoaderHtml(caption, "actualizeLoaderFill");
+            loader.dataset.view = view;
+        }
+        loader.hidden = !loading;
+        if ($("actualizeTasksModal").getAttribute("aria-hidden") !== "false") return;
+        if (loading && body.contains(focused)) loader.focus({ preventScroll: true });
+        if (!loading && focused === loader) {
+            body.querySelector('[data-actualize-view]:not([hidden]) [aria-current="step"] h4')?.focus({ preventScroll: true });
+        }
+    }
+
+    function actualizeSelectView(view, focus = true) {
+        const body = $("actualizeDrawerBody");
+        const previous = body.dataset.view;
+        body.dataset.view = view;
+        renderActualizeDrawerView();
+        $("actualizeBackToMenu").hidden = view === "menu";
+        const title = $("actualizeDrawerTitle");
+        title.textContent = view === "menu" ? "Актуализировать активные задачи"
+            : view === "carrier" ? "Проверка отгрузки" : "ШК с движением";
+        body.scrollTop = 0;
+        if (focus) {
+            const origin = view === "menu" && body.querySelector('[data-actualize-mode="' + previous + '"]');
+            (origin || title).focus({ preventScroll: true });
+        }
+    }
+
+    function actualizeGoToStep(step, view = "movement", focus = true) {
+        const body = $("actualizeDrawerBody");
+        const panel = body.querySelector('[data-actualize-view="' + view + '"]');
+        const stages = panel.querySelectorAll("[data-actualize-stage]");
+        stages.forEach((stage) => {
+            const number = Number(stage.dataset.actualizeStage);
+            const current = number === step;
+            stage.classList.toggle("is-complete", number < step);
+            if (current) stage.setAttribute("aria-current", "step");
+            else stage.removeAttribute("aria-current");
+            stage.querySelector(".actualize-stage-content").inert = !current;
+        });
+        if (view === "movement") $("actualizeReview").hidden = step !== 3;
+        if (focus && body.dataset.view === view && $("actualizeTasksModal").getAttribute("aria-hidden") === "false") {
+            body.scrollTop = 0;
+            panel.querySelector('[aria-current="step"] h4').focus({ preventScroll: true });
+        }
     }
 
     function shkExclusionGoToStep(step) {
@@ -5484,26 +5533,69 @@
 
     async function openActualizeTasksModal() {
         closeFlowModals();
-        if (state.actualize.parsing || state.actualize.routingPending || state.actualize.processing) {
-            setFlowModalOpen("actualizeTasksModal", true);
-            return;
+        const run = state.actualize;
+        if (!run.parsing && !run.routingPending && !run.processing && !run.copying && !run.carrierCopying && !run.carrierPending) {
+            state.actualize = { rows: [], candidates: [], removedShks: new Set(), tareActions: {}, stats: null, supersetDebug: null, processing: false };
+            $("actualizeSupersetFile").value = "";
+            $("actualizePmCarrierFile").value = "";
+            $("actualizeResults").replaceChildren();
+            $("actualizeStatusCorrections").replaceChildren();
+            $("actualizeCopyBreakdown").replaceChildren();
+            $("actualizeCarrierCopied").hidden = true;
+            $("actualizeRoutingStatus").textContent = "";
+            renderActualizationRoutingControls();
+            setActualizeStatus("");
+            setActualizePmCarrierStatus("");
+            actualizeGoToStep(1, "movement", false);
+            actualizeGoToStep(1, "carrier", false);
+            actualizeSelectView("menu", false);
         }
-        state.actualize = { copied: false, rows: [], candidates: [], removedShks: new Set(), tareActions: {}, stats: null, supersetDebug: null, processing: false, step: 1 };
-        if ($("actualizeSupersetFile")) $("actualizeSupersetFile").value = "";
-        if ($("actualizeUploadLabel")) $("actualizeUploadLabel").classList.add("hidden");
-        if ($("actualizeResults")) $("actualizeResults").innerHTML = "";
-        $("actualizeCopyBreakdown").replaceChildren();
-        $("actualizeRoutingStatus").textContent = "";
-        renderActualizationRoutingControls();
-        setActualizeStatus("Сначала скопируйте список активных ШК.");
-        actualizeGoToStep(1);
         setFlowModalOpen("actualizeTasksModal", true);
-        if (!state.review.loaded && !state.review.loading) await loadReviewTasks();
+        $("actualizeDrawerTitle").focus({ preventScroll: true });
+        await ensureReviewTasksLoaded();
         await ensureFullActiveTasksLoaded();
     }
 
     function closeActualizeTasksModal() {
+        $("openActualizeTasks").focus({ preventScroll: true });
         setFlowModalOpen("actualizeTasksModal", false);
+    }
+
+    function wireActualizeTasksDrawer() {
+        $("openActualizeTasks").addEventListener("click", () => { void openActualizeTasksModal(); });
+        $("closeActualizeTasks").addEventListener("click", closeActualizeTasksModal);
+        $("actualizeBackToMenu").addEventListener("click", () => actualizeSelectView("menu"));
+        $("actualizeDrawerBody").addEventListener("click", (event) => {
+            const mode = event.target.closest("[data-actualize-mode]");
+            if (mode) actualizeSelectView(mode.dataset.actualizeMode);
+            const step = event.target.closest("[data-actualize-go]");
+            if (step) actualizeGoToStep(Number(step.dataset.actualizeGo), step.closest("[data-actualize-view]").dataset.actualizeView);
+        });
+        $("actualizeTasksModal").addEventListener("keydown", (event) => {
+            if (event.key !== "Tab") return;
+            const focusable = [...event.currentTarget.querySelectorAll("button:not(:disabled), a[href], summary, input:not(:disabled)")]
+                .filter((element) => element.getClientRects().length && !element.closest("[inert]"));
+            const first = focusable[0];
+            const last = focusable.at(-1);
+            if ((event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first).focus();
+            }
+        });
+        $("copyActiveShk").addEventListener("click", () => { void copyActiveShkForActualize(); });
+        $("actualizeUploadLabel").addEventListener("click", () => {
+            const input = $("actualizeSupersetFile");
+            if (!input.disabled) input.click();
+        });
+        $("actualizeSupersetFile").addEventListener("change", () => {
+            const input = event.currentTarget;
+            const file = input.files && input.files[0];
+            input.value = "";
+            if (file) void handleActualizeSupersetFile(file);
+        });
+        $("applyActualizationRouting").addEventListener("click", () => { void applyActualizationRouting(state.actualize); });
+        $("actualizeTasksModal").addEventListener("click", (event) => { if (event.target === $("actualizeTasksModal")) closeActualizeTasksModal(); });
+        wireActualizePmCarrierButton();
     }
 
     function setShkExclusionStatus(message, type) {
@@ -5797,42 +5889,55 @@
     }
 
     async function copyActiveShkForActualize() {
-        await ensureReviewTasksLoaded();
-        await ensureFullActiveTasksLoaded();
-        if (!state.review.fullLoaded) {
-            setActualizeStatus("Не удалось загрузить полный состав задач. Попробуйте обновить список.", "error");
-            return;
+        const run = state.actualize;
+        if (run.copying) return;
+        const button = $("copyActiveShk");
+        run.copying = true;
+        button.setAttribute("aria-disabled", "true");
+        setActualizeStatus("");
+        try {
+            await ensureReviewTasksLoaded();
+            await ensureFullActiveTasksLoaded();
+            if (!state.review.fullLoaded) throw new Error("Не удалось загрузить полный состав задач. Попробуйте обновить список.");
+            const { ids, tasks, zones } = activeTaskShkList(state.review.rows);
+            if (!ids.length) throw new Error("Активных ШК в задачах не найдено.");
+            const copied = await copyText(ids.join("\n"));
+            if (!copied) throw new Error("Браузер заблокировал копирование. Попробуйте ещё раз.");
+            const taskLabel = { one: "задача", few: "задачи" }[new Intl.PluralRules("ru").select(tasks)] || "задач";
+            $("actualizeCopyBreakdown").innerHTML = "<details class='actualize-copy-summary'><summary>"
+                + "<span class='actualize-copy-head'><span class='actualize-copy-check' aria-hidden='true'>✓</span>Скопировано<span class='actualize-copy-heading-more'>По участкам</span></span>"
+                + "<span class='actualize-copy-totals'><span><strong>" + ids.length.toLocaleString("ru-RU") + "</strong> ШК</span>"
+                + "<span><strong>" + tasks.toLocaleString("ru-RU") + "</strong> " + taskLabel + "</span></span></summary><div class='actualize-copy-zones'>"
+                + zones.map(([area, zone]) => "<div><strong>" + escapeHtml(area) + "</strong> · задач: " + zone.tasks.toLocaleString("ru-RU")
+                    + " · ШК: " + zone.shks.size.toLocaleString("ru-RU") + "</div>").join("")
+                + "<small>Если ШК встречается в нескольких участках, в общий список он попадает один раз.</small></div></details>";
+            actualizeGoToStep(2);
+        } catch (error) {
+            setActualizeStatus(error?.message || String(error), "error");
+        } finally {
+            run.copying = false;
+            button.removeAttribute("aria-disabled");
         }
-        const { ids, tasks, zones } = activeTaskShkList(state.review.rows);
-        if (!ids.length) {
-            setActualizeStatus("Активных ШК в задачах не нашел.", "error");
-            return;
-        }
-        const copied = await copyText(ids.join("\n"));
-        state.actualize.copied = copied;
-        if ($("actualizeUploadLabel")) $("actualizeUploadLabel").classList.toggle("hidden", !copied);
-        setActualizeStatus(copied ? "Скопировано " + ids.length.toLocaleString("ru-RU") + " уникальных ШК из " + tasks.toLocaleString("ru-RU") + " активных задач." : "Браузер заблокировал копирование. Попробуйте еще раз.", copied ? "good" : "error");
-        $("actualizeCopyBreakdown").innerHTML = copied ? "<details class='actualization-card'><summary>Из каких участков взяты ШК</summary><div class='actualization-card-body'>"
-            + zones.map(([area, zone]) => "<div><strong>" + escapeHtml(area) + "</strong> · задач: " + zone.tasks.toLocaleString("ru-RU")
-                + " · ШК: " + zone.shks.size.toLocaleString("ru-RU") + "</div>").join("")
-            + "<small>Если ШК встречается в нескольких участках, в общий список он попадает один раз.</small></div></details>" : "";
-        if (copied) actualizeGoToStep(2);
     }
 
     async function handleActualizeSupersetFile(file) {
         const run = state.actualize;
         if (!file || run.parsing || run.routingPending || run.processing) return;
         run.parsing = true;
-        const input = $("actualizeSupersetFile");
-        if (input) input.disabled = true;
+        renderActualizationRoutingControls();
         run.rows = [];
         run.candidates = [];
+        run.statusCorrections = [];
+        run.statusCorrectionResult = null;
         run.stats = null;
         $("applyActualizationRouting").hidden = true;
         $("actualizeResults").innerHTML = "";
+        $("actualizeStatusCorrections").replaceChildren();
         $("actualizeRoutingStatus").textContent = "";
-        setActualizeStatus("Читаю Superset…");
+        setActualizeStatus("");
+        renderActualizeDrawerView();
         try {
+            await nextPaint();
             await ensureReviewTasksLoaded();
             await ensureFullActiveTasksLoaded();
             if (!state.review.fullLoaded) throw new Error("Не удалось загрузить полный состав задач.");
@@ -5840,12 +5945,12 @@
             const { settings } = await readActualizationSettings(db);
             const rows = await readSupersetRows(file);
             if (!rows.length) throw new Error("В файле Superset не найдено строк с ШК.");
-            setActualizeStatus("Применяю правила актуализации…");
-            const candidates = await actualizationCandidates(db, state.review.rows, rows, settings);
+            const { candidates, statusCorrections } = await actualizationCandidates(db, state.review.rows, rows, settings);
             if (state.actualize !== run) return;
             run.rows = rows;
             run.stats = actualizeSupersetStats(rows);
             run.candidates = candidates;
+            run.statusCorrections = statusCorrections;
             run.removedShks = new Set();
             run.tareActions = {};
             run.routingMode = settings.routing;
@@ -5856,27 +5961,47 @@
             if (state.actualize === run) setActualizeStatus("Не удалось разобрать Superset: " + (error && error.message ? error.message : String(error)), "error");
         } finally {
             run.parsing = false;
-            if (state.actualize === run) renderActualizationRoutingControls();
+            if (state.actualize === run) {
+                renderActualizationRoutingControls();
+                renderActualizeDrawerView();
+            }
         }
     }
 
     async function applyActualizationRouting(run) {
-        if (!run.rows.length || run.routingMode === "off" || run.routingApplied || run.routingPending) return;
+        if (!run.rows.length || run.routingMode === "off" || run.routingApplied) return true;
+        if (run.routingPending) return false;
         run.routingPending = true;
         const status = $("actualizeRoutingStatus");
         status.textContent = "Обновляю Superset и маршруты…";
         renderActualizationRoutingControls();
         try {
             await pushSupersetRowsToCache(run.rows);
+            const corrections = run.statusCorrections || [];
+            const result = run.statusCorrectionResult ||= { corrected: 0, rerouted: 0 };
+            for (const chunk of chunkArray(corrections, 60)) {
+                const { data, error } = await supabaseDb().rpc("wms_correct_superset_task_statuses", { p_rows: chunk });
+                if (error) throw error;
+                result.corrected += Number(data?.corrected) || 0;
+                result.rerouted += Number(data?.rerouted) || 0;
+            }
             run.routingApplied = true;
-            if (state.actualize === run) status.textContent = "Данные Superset обновлены. Правила маршрутизации применены к подходящим ШК.";
-            void enrichTaskNomenclatureFromSuperset(run.rows).catch((error) => console.warn("superset nomenclature enrich skipped:", error));
+            if (state.actualize === run) {
+                const correctionNote = corrections.length ? " Статусов исправлено: " + result.corrected + ". ШК переведено на другой участок: " + result.rerouted + "."
+                    + (result.corrected < corrections.length ? " Пропущено изменившихся или уже обновлённых позиций: " + (corrections.length - result.corrected) + "." : "") : "";
+                status.textContent = "Данные Superset и маршруты обновлены." + correctionNote;
+                $("actualizeStatusCorrections").replaceChildren();
+            }
+            const excludeTaskIds = new Set(corrections.map((entry) => entry.task_id));
+            void enrichTaskNomenclatureFromSuperset(run.rows, { excludeTaskIds }).catch((error) => console.warn("superset nomenclature enrich skipped:", error));
             void syncNmDirectoryFromSuperset(run.rows).catch((error) => console.warn("nm directory sync skipped:", error));
             void hydrateSupersetCache(run.rows.map((row) => row.shk));
             void logShkMxBatch(run.rows);
             await loadReviewTasks();
+            return true;
         } catch (error) {
-            if (state.actualize === run) status.textContent = (run.routingApplied ? "Данные Superset сохранены. Ошибка обновления: " : "Не удалось обновить все данные Superset: ") + (error?.message || String(error));
+            if (state.actualize === run) status.textContent = (run.routingApplied ? "Данные Superset сохранены. Ошибка обновления: " : "Не удалось завершить обновление Superset и статусов: ") + (error?.message || String(error));
+            return false;
         } finally {
             run.routingPending = false;
             if (state.actualize === run) renderActualizationRoutingControls();
@@ -5890,8 +6015,11 @@
         if (button) {
             button.hidden = !run.rows.length || run.routingMode === "off" || run.routingApplied;
             button.disabled = Boolean(run.routingPending || run.processing);
+            button.textContent = run.statusCorrections?.length ? "Исправить статусы и обновить маршруты" : "Обновить Superset и маршруты";
         }
-        if (input) input.disabled = Boolean(run.parsing || run.routingPending || run.processing);
+        const busy = Boolean(run.parsing || run.routingPending || run.processing);
+        if (input) input.disabled = busy;
+        if ($("actualizeUploadLabel")) $("actualizeUploadLabel").setAttribute("aria-disabled", String(busy));
         if ($("closeMovementTasks")) $("closeMovementTasks").disabled = Boolean(run.routingPending || run.processing);
     }
 
@@ -6228,7 +6356,7 @@
             needsRule("duplicate") ? loadAfterSaleDedupeIndexForTasks(db, activeTasks) : new Map(),
             needsRule("pure_losses") ? loadActualizationPureItems(db, activeTasks, byTask) : new Set(),
         ]);
-        return buildMovementCandidates(activeTasks, rows, duplicates, pureItems, byTask, settings.tareAction);
+        return buildMovementCandidates(activeTasks, rows, duplicates, pureItems, byTask, settings.tareAction, settings.routing !== "off");
     }
 
     async function loadActualizationPureItems(db, taskRows, rulesByTask) {
@@ -6305,19 +6433,47 @@
         return { ...common, reason: "configured_rule" };
     }
 
-    function buildMovementCandidates(taskRows, supersetRows, afterSaleIndex, pureItems, rulesByTask, tareAction) {
+    function actualizationStatusCorrection(row, item, superset) {
+        if (!superset?.last_status_ts || !item.status || !superset.last_status) return null;
+        const sourceTs = parseDateTime(item.movement).ts;
+        if (!sourceTs || Math.abs(superset.last_status_ts - sourceTs) >= MOVEMENT_AUTO_CLOSE_MINUTES * 60000) return null;
+        const previousCode = latinStatusCode(item.status);
+        const currentCode = latinStatusCode(superset.last_status);
+        const changed = previousCode && currentCode ? previousCode !== currentCode
+            : normalizeForMatch(item.status) !== normalizeForMatch(superset.last_status);
+        return changed ? {
+            task_id: row.id,
+            shk: item.shk,
+            previous_status: item.status,
+            previous_movement: item.movement,
+            previous_ts: sourceTs,
+            last_status: superset.last_status,
+            last_status_ts: superset.last_status_ts,
+        } : null;
+    }
+
+    function buildMovementCandidates(taskRows, supersetRows, afterSaleIndex, pureItems, rulesByTask, tareAction, correctStatuses) {
         const byShk = latestSupersetByShk(supersetRows);
         const candidates = [];
+        const statusCorrections = [];
         taskRows.forEach((row) => {
             const items = taskItems(row);
             const byItem = new Map();
             const rules = rulesByTask.get(row.id);
-            if (!rules.length) return;
             const protectedShks = new Set();
+            const correctedShks = new Set();
+            const canCorrect = correctStatuses && !row.is_deleted && Array.isArray(taskPayload(row).task_items);
             items.forEach((item) => {
                 const shk = normalizeIdentifier(item.shk);
                 if (!shk) return;
                 const superset = byShk.get(shk);
+                const correction = canCorrect && actualizationStatusCorrection(row, item, superset);
+                if (correction) {
+                    statusCorrections.push(correction);
+                    protectedShks.add(shk);
+                    correctedShks.add(shk);
+                    return;
+                }
                 const facts = actualizationItemFacts(row, item, superset, afterSaleIndex, pureItems);
                 for (const [ruleRank, rule] of rules.entries()) {
                     const match = matchActualizationRule(rule, facts);
@@ -6341,11 +6497,12 @@
                 allItems: items,
                 zone: actualizationTaskZone(row),
                 protectedShks,
-                tareAction: proposedAction === "close" && protectedShks.size ? "exclude" : proposedAction,
+                correctedShks,
+                tareAction: correctedShks.size || (proposedAction === "close" && protectedShks.size) ? "exclude" : proposedAction,
                 type: isTare && stationary.length ? "tare_partial" : isTare ? "tare_full" : "single",
             });
         });
-        return candidates;
+        return { candidates, statusCorrections };
     }
 
     function taskNmByShk(row) {
@@ -6542,7 +6699,7 @@
             // every item's own price silently became 0). Skip light rows
             // entirely; whatever eventually hydrates them can enrich them
             // on a later pass once their real items are actually loaded.
-            if (row.__isLight) return;
+            if (row.__isLight || options?.excludeTaskIds?.has(row.id)) return;
             const payload = taskPayload(row);
             const nmByShk = { ...taskNmByShk(row) };
             const nameByShk = { ...taskNameByShk(row) };
@@ -6682,6 +6839,15 @@
         const target = $("actualizeResults");
         if (!target) return;
         const candidates = state.actualize.candidates || [];
+        const corrections = state.actualize.routingApplied ? [] : (state.actualize.statusCorrections || []);
+        const visibleCorrections = corrections.slice(0, 20);
+        $("actualizeStatusCorrections").innerHTML = corrections.length
+            ? "<details class='actualization-card'><summary><span>Исправления статуса · " + corrections.length + " ШК</span></summary>"
+                + "<div class='actualization-card-body'><small>Статус обновится из Superset. Позиции останутся в работе.</small>"
+                + visibleCorrections.map((entry) => "<small><strong>" + escapeHtml(entry.shk) + "</strong> · "
+                    + escapeHtml(entry.previous_status) + " → " + escapeHtml(entry.last_status) + "</small>").join("")
+                + (corrections.length > visibleCorrections.length ? "<small>Ещё " + (corrections.length - visibleCorrections.length) + " ШК.</small>" : "")
+                + "</div></details>" : "";
         const statsLine = actualizeStatsLine();
         if (!candidates.length) {
             target.innerHTML = actualizeSummaryHtml(candidates) + "<div class='empty-state'>Задач, подходящих под активные правила, не найдено. " + escapeHtml(statsLine) + "</div>";
@@ -6711,7 +6877,7 @@
                 + "<div class='movement-tare-actions'>"
                 + (candidate.protectedShks.size ? "" : movementActionButton(candidate.row.id, "close", "Закрыть всю задачу", action))
                 + movementActionButton(candidate.row.id, "exclude", "Убрать подходящие ШК", action)
-                + movementActionButton(candidate.row.id, "split_remaining", "Создать задачи на оставшиеся ШК", action)
+                + (candidate.correctedShks.size ? "" : movementActionButton(candidate.row.id, "split_remaining", "Создать задачи на оставшиеся ШК", action))
                 + "</div></div>";
         }).join("");
         target.innerHTML = "<div class='status-line good'>Проверьте ШК, которые подходят под правила актуализации.</div>"
@@ -6855,7 +7021,10 @@
         let updated = 0;
         let created = 0;
         try {
-            if (state.actualize.routingMode === "auto") await applyActualizationRouting(state.actualize);
+            if (state.actualize.routingMode === "auto" && !await applyActualizationRouting(state.actualize)) {
+                setActualizeStatus("Обновление Superset прервано. Повторите подтверждение после исправления ошибки.", "error");
+                return;
+            }
             await ensureFullActiveTasksLoaded();
             if (!state.review.fullLoaded) throw new Error("Не удалось загрузить полный состав задач.");
             const closePlans = [];
@@ -6897,7 +7066,7 @@
                 const allItems = taskItems(row);
                 const rest = allItems.filter((item) => !selectedShks.has(normalizeIdentifier(item.shk)));
                 let action = candidate.type === "tare_partial" ? (state.actualize.tareActions[row.id] || candidate.tareAction) : (rest.length ? "exclude" : "close");
-                if (action === "close" && candidate.protectedShks.size) action = "exclude";
+                if (candidate.correctedShks.size || (action === "close" && candidate.protectedShks.size)) action = "exclude";
                 if (action === "close" || !rest.length) {
                     closePlans.push({ row, rule, note: movementPlanNote("Тара закрыта по актуализации", selected) });
                 } else if (action === "split_remaining") {
@@ -9384,11 +9553,12 @@
 
     // Exact loader from the mobile violations screen. Shared here so every
     // long-running Review request has the same visual language.
-    function mobileCurveLoaderHtml(label) {
+    function mobileCurveLoaderHtml(label, fillId = "violatorsLoaderFill") {
+        const fill = escapeHtml(fillId);
         return "<div class='violators-loading' role='status' aria-label='" + escapeHtml(label) + "'>"
             + "<svg viewBox='0 0 300 132' aria-hidden='true' focusable='false'>"
-            + "<defs><linearGradient id='violatorsLoaderFill' x1='0' y1='0' x2='0' y2='1'><stop stop-color='#623CEA' stop-opacity='.28'/><stop offset='1' stop-color='#623CEA' stop-opacity='0'/></linearGradient></defs>"
-            + "<path class='violators-loader-grid' d='M8 26H292M8 65H292M8 104H292'/><path class='violators-loader-area' d='M10 93 C38 80 44 48 74 56 S108 104 137 73 S178 28 208 54 S242 95 290 37 L290 118 L10 118Z' style='fill:url(#violatorsLoaderFill)'/><path class='violators-loader-line' d='M10 93 C38 80 44 48 74 56 S108 104 137 73 S178 28 208 54 S242 95 290 37'/><g><circle class='violators-loader-point' cx='10' cy='93' r='4'/><circle class='violators-loader-point' cx='74' cy='56' r='4'/><circle class='violators-loader-point' cx='137' cy='73' r='4'/><circle class='violators-loader-point' cx='208' cy='54' r='4'/><circle class='violators-loader-point' cx='290' cy='37' r='4'/></g>"
+            + "<defs><linearGradient id='" + fill + "' x1='0' y1='0' x2='0' y2='1'><stop stop-color='#623CEA' stop-opacity='.28'/><stop offset='1' stop-color='#623CEA' stop-opacity='0'/></linearGradient></defs>"
+            + "<path class='violators-loader-grid' d='M8 26H292M8 65H292M8 104H292'/><path class='violators-loader-area' d='M10 93 C38 80 44 48 74 56 S108 104 137 73 S178 28 208 54 S242 95 290 37 L290 118 L10 118Z' style='fill:url(#" + fill + ")'/><path class='violators-loader-line' d='M10 93 C38 80 44 48 74 56 S108 104 137 73 S178 28 208 54 S242 95 290 37'/><g><circle class='violators-loader-point' cx='10' cy='93' r='4'/><circle class='violators-loader-point' cx='74' cy='56' r='4'/><circle class='violators-loader-point' cx='137' cy='73' r='4'/><circle class='violators-loader-point' cx='208' cy='54' r='4'/><circle class='violators-loader-point' cx='290' cy='37' r='4'/></g>"
             + "</svg><span class='violators-loading-caption'>" + escapeHtml(label) + "</span>"
             + "</div>";
     }
@@ -12191,6 +12361,7 @@
         task_reopened: "Переоткрыто вручную",
         task_auto_reopened: "Переоткрыто автоматически",
         task_system_closed: "Закрыто системой (актуализация)",
+        task_superset_status_corrected: "Статус ШК исправлен по Superset",
         task_actualization_tare_trimmed: "ШК убраны из тары при актуализации",
         task_prespisok_second_line: "Передано на вторую линию предсписка",
         task_prespisok_uploaded: "ШК в предсписке",
@@ -15746,13 +15917,14 @@
             const db = supabaseDb();
             if (!db) throw new Error("Нет подключения к базе.");
             const [rows, tasks] = await Promise.all([readSupersetRows(file, { recordDebug: false }), fetchWmsTaskRows(db, "active-full")]);
-            const candidates = await actualizationCandidates(db, tasks, rows, draft);
+            const { candidates, statusCorrections } = await actualizationCandidates(db, tasks, rows, draft);
             if (!previewIsCurrent()) return;
             const planLabel = (candidate) => candidate.type !== "tare_partial" || candidate.tareAction === "close"
                 ? "Закрыть задачу"
                 : ACTUALIZATION_TARE_ACTIONS[candidate.tareAction] + " · останется " + candidate.stationary.length + " ШК";
             target.innerHTML = "<div class='actualization-head'><div><h4>Результат проверки</h4>"
-                + "<p>Строк в файле: " + rows.length + " · задач с действием: " + candidates.length + " · проверка без записи</p></div></div>"
+                + "<p>Строк в файле: " + rows.length + " · задач на закрытие или обработку тары: " + candidates.length
+                + " · статусов к исправлению: " + statusCorrections.length + " · проверка без записи</p></div></div>"
                 + (candidates.length ? "<div class='actualization-test-list'>" + candidates.map((candidate) =>
                     "<details class='actualization-card'><summary><span class='actualization-summary-copy'><strong>" + escapeHtml(actualizeCandidateTitle(candidate)) + "</strong><small>" + escapeHtml(planLabel(candidate)) + "</small></span></summary>"
                     + "<div class='actualization-card-body'><small>Вердикт всей задачи при закрытии: " + escapeHtml(actualizationClosingRule(candidate.moved)?.verdict) + "</small>"
@@ -19366,37 +19538,60 @@
 
     function wireActualizePmCarrierButton() {
         const input = $("actualizePmCarrierFile");
-        if (input) {
-            input.addEventListener("change", async () => {
-                const file = input.files && input.files[0];
-                if (!file) return;
-                input.value = "";
-                input.disabled = true;
-                try {
-                    const { settings } = await readActualizationSettings(supabaseDb());
-                    if (!settings.carrierEnabled) {
-                        setActualizePmCarrierStatus("Проверка отгрузки выключена в настройках актуализации.", "error");
-                        return;
-                    }
-                    await confirmPmCarrierShipments(file, setActualizePmCarrierStatus, settings.carrierAction);
-                } catch (error) {
-                    setActualizePmCarrierStatus(error?.message || String(error), "error");
-                } finally {
-                    input.disabled = false;
+        const upload = $("actualizePmCarrierLabel");
+        upload.addEventListener("click", () => { if (!input.disabled) input.click(); });
+        input.addEventListener("change", async () => {
+            const file = input.files && input.files[0];
+            const run = state.actualize;
+            if (!file || run.carrierPending) return;
+            input.value = "";
+            run.carrierPending = true;
+            input.disabled = true;
+            upload.setAttribute("aria-disabled", "true");
+            setActualizePmCarrierStatus("");
+            renderActualizeDrawerView();
+            try {
+                await nextPaint();
+                const { settings } = await readActualizationSettings(supabaseDb());
+                if (!settings.carrierEnabled) {
+                    setActualizePmCarrierStatus("Проверка отгрузки выключена в настройках актуализации.", "error");
+                    return;
                 }
-            });
-        }
+                await confirmPmCarrierShipments(file, setActualizePmCarrierStatus, settings.carrierAction);
+            } catch (error) {
+                setActualizePmCarrierStatus(error?.message || String(error), "error");
+            } finally {
+                run.carrierPending = false;
+                input.disabled = false;
+                upload.removeAttribute("aria-disabled");
+                renderActualizeDrawerView();
+            }
+        });
         const copyBtn = $("copyActualizePmCarrierTransfers");
-        if (copyBtn) {
-            copyBtn.addEventListener("click", async () => {
-                if (!state.review.loaded && !state.review.loading) await loadReviewTasks();
+        copyBtn.addEventListener("click", async () => {
+            const run = state.actualize;
+            if (run.carrierCopying) return;
+            run.carrierCopying = true;
+            copyBtn.setAttribute("aria-disabled", "true");
+            setActualizePmCarrierStatus("");
+            try {
+                await ensureReviewTasksLoaded();
                 await ensureFullActiveTasksLoaded();
+                if (!state.review.fullLoaded) throw new Error("Не удалось загрузить активные задачи. Попробуйте ещё раз.");
                 const transfers = activePmCarrierTransferList();
-                if (!transfers.length) { setActualizePmCarrierStatus("Активных передач ПМ/Почта не нашел.", "error"); return; }
+                if (!transfers.length) throw new Error("Активных передач ПМ и Почты не найдено.");
                 const copied = await copyText(transfers.join("\n"));
-                setActualizePmCarrierStatus(copied ? "Скопировано передач: " + transfers.length + "." : "Браузер заблокировал копирование.", copied ? "good" : "error");
-            });
-        }
+                if (!copied) throw new Error("Браузер заблокировал копирование. Попробуйте ещё раз.");
+                $("actualizeCarrierCopiedCount").textContent = transfers.length.toLocaleString("ru-RU");
+                $("actualizeCarrierCopied").hidden = false;
+                actualizeGoToStep(2, "carrier");
+            } catch (error) {
+                setActualizePmCarrierStatus(error?.message || String(error), "error");
+            } finally {
+                run.carrierCopying = false;
+                copyBtn.removeAttribute("aria-disabled");
+            }
+        });
     }
 
     // ПМ/Почта -- единственные зоны typовой выгрузки, идентифицируемые по
@@ -24880,7 +25075,7 @@
         $("saveUpload").addEventListener("click", () => { void saveCurrentUpload(); });
         $("repeatUpload").addEventListener("click", resetCurrentUpload);
         wirePmCarrierConfirmButton();
-        wireActualizePmCarrierButton();
+        wireActualizeTasksDrawer();
         $("closeMaster").addEventListener("click", () => setFlowModalOpen("masterWork", false));
         $("closeBackfillCalendar").addEventListener("click", () => setFlowModalOpen("backfillCalendarModal", false));
         $("reviewTabInactive").addEventListener("click", () => setReviewTab(REVIEW_TAB_INACTIVE));
@@ -24917,13 +25112,6 @@
             if (!wrap) return;
             new MutationObserver(scheduleReviewTableMaxHeight).observe(wrap, { childList: true, subtree: true });
         });
-        $("openActualizeTasks").addEventListener("click", () => { void openActualizeTasksModal(); });
-        $("closeActualizeTasks").addEventListener("click", closeActualizeTasksModal);
-        $("copyActiveShk").addEventListener("click", () => { void copyActiveShkForActualize(); });
-        $("actualizeSupersetFile").addEventListener("change", () => {
-            const file = $("actualizeSupersetFile").files && $("actualizeSupersetFile").files[0];
-            if (file) void handleActualizeSupersetFile(file);
-        });
         $("closeShkExclusion").addEventListener("click", closeShkExclusionModal);
         $("closeRememberShk").addEventListener("click", closeRememberShkModal);
         $("cancelRememberShk").addEventListener("click", closeRememberShkModal);
@@ -24938,10 +25126,6 @@
             if (file) void handleShkExclusionFile(file);
         });
         $("applyShkExclusion").addEventListener("click", () => { void applyShkExclusion(); });
-        $("actualizeStep2Back").addEventListener("click", () => actualizeGoToStep(1));
-        $("actualizeStep2Next").addEventListener("click", () => actualizeGoToStep(3));
-        $("actualizeStep3Back").addEventListener("click", () => actualizeGoToStep(2));
-        $("applyActualizationRouting").addEventListener("click", () => { void applyActualizationRouting(state.actualize); });
         $("shkExclusionStep2Back").addEventListener("click", () => shkExclusionGoToStep(1));
         $("shkExclusionStep2Next").addEventListener("click", () => shkExclusionGoToStep(3));
         $("shkExclusionStep3Back").addEventListener("click", () => shkExclusionGoToStep(2));
@@ -25025,7 +25209,6 @@
         $("prespisokModal").addEventListener("click", (event) => { if (event.target === $("prespisokModal")) requestPrespisokClose(); });
         $("noShkReviewModal").addEventListener("click", (event) => { if (event.target === $("noShkReviewModal")) closeNoShkReviewModal(); });
         $("shiftOpeningModal").addEventListener("click", (event) => { if (event.target === $("shiftOpeningModal")) closeShiftOpeningModal(); });
-        $("actualizeTasksModal").addEventListener("click", (event) => { if (event.target === $("actualizeTasksModal")) closeActualizeTasksModal(); });
         $("flowTaskModal").addEventListener("click", (event) => { if (event.target === $("flowTaskModal")) closeFlowTaskCard(); });
         $("flowSkipModal").addEventListener("click", (event) => { if (event.target === $("flowSkipModal")) closeFlowSkipModal(); });
         $("flowConflictModal").addEventListener("click", (event) => { if (event.target === $("flowConflictModal")) closeFlowConflictModal(); });
