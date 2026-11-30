@@ -7829,8 +7829,13 @@
 
     function taskSectionName(row) {
         const taskType = normalizeForMatch(row && row.task_type);
-        const exactMatch = activeReviewZones().find((zone) => normalizeForMatch(zone) === taskType);
+        const zones = activeReviewZones();
+        const exactMatch = zones.find((zone) => normalizeForMatch(zone) === taskType);
         if (exactMatch) return exactMatch;
+        // Routing changes task_type while preserving the original upload identifiers.
+        const currentZone = taskType.replace(/^разбор опп\s*\/\/\s*/, "");
+        const currentMatch = zones.find((zone) => normalizeForMatch(zone) === currentZone);
+        if (currentMatch) return currentMatch;
         const title = normalizeForMatch(row && row.title);
         const sourceModule = normalizeForMatch(row && row.source_module);
         const combined = [taskType, title, sourceModule, normalizeForMatch(row && row.upload_type)].join(" ");
