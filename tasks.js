@@ -16757,20 +16757,7 @@
             await ensureSourceFormatDepthLoaded(true);
             if (status) status.textContent = "Правила сохранены.";
             toast("Правила маршрутизации сохранены.", "success");
-            try {
-                const { data: previewCount, error: previewError } = await db.rpc("wms_preview_sweep_active_routing");
-                if (previewError) throw previewError;
-                const count = Number(previewCount) || 0;
-                if (count > 0 && window.confirm("Sweep переклассифицирует " + count + " активных ШК, включая невзятые в работу. Продолжить?")) {
-                    const { error: sweepError } = await db.rpc("wms_sweep_active_routing");
-                    if (sweepError) throw sweepError;
-                    toast("Sweep применил переклассификацию: " + count + " ШК.", "success");
-                    await loadReviewTasks();
-                    renderReview();
-                }
-            } catch (sweepCheckError) {
-                console.warn("routing rules sweep skipped:", sweepCheckError);
-            }
+            await applyRoutingRulesToActiveTasks(db, status);
         } catch (error) {
             const message = error && error.message ? error.message : String(error);
             state.routingRules.error = "Не удалось сохранить правила: " + message;
@@ -16778,6 +16765,55 @@
         } finally {
             state.routingRules.saving = false;
             if (button) button.disabled = false;
+        }
+    }
+
+    async function applyRoutingRulesToActiveTasks(db, status) {
+        const changes = [];
+        let afterShk = "";
+        let scanned = 0;
+        let processed = 0;
+        let moved = 0;
+        try {
+            do {
+                if (status) status.textContent = "Правила сохранены. Проверено активных ШК: " + scanned.toLocaleString("ru-RU") + "…";
+                const { data, error } = await db.rpc("wms_plan_active_routing_page", { p_after_shk: afterShk });
+                if (error) throw error;
+                if (!Array.isArray(data?.changes) || data.next_shk === afterShk) throw new Error("Получен некорректный результат проверки.");
+                changes.push(...data.changes);
+                scanned += data.scanned;
+                afterShk = data.next_shk;
+            } while (afterShk);
+
+            if (!changes.length) {
+                if (status) status.textContent = "Правила сохранены. Активных ШК для переноса нет.";
+                return;
+            }
+            if (!window.confirm("Перенести по новым правилам " + changes.length.toLocaleString("ru-RU") + " активных ШК, включая невзятые в работу?")) {
+                if (status) status.textContent = "Правила сохранены. Перенос отменён.";
+                return;
+            }
+            for (const batch of chunkArray(changes, 25)) {
+                if (status) status.textContent = "Переношу активные ШК: " + processed + " из " + changes.length + "…";
+                const { data, error } = await db.rpc("wms_apply_active_routing_batch", { p_changes: batch });
+                if (error) throw error;
+                moved += Number(data) || 0;
+                processed += batch.length;
+            }
+            const skipped = changes.length - moved;
+            const result = "Перенесено ШК: " + moved + (skipped ? ". Пропущено после повторной проверки: " + skipped : "") + ".";
+            if (status) status.textContent = result;
+            toast(result, "success");
+        } catch (error) {
+            const message = (processed ? "Перенос прерван. Уже перенесено ШК: " + moved + ". " : "Пересчёт активных задач не завершился. ")
+                + (error?.message || String(error));
+            if (status) status.textContent = "Правила сохранены. " + message;
+            toast(message, "error");
+        } finally {
+            if (moved) {
+                await loadReviewTasks();
+                renderReview();
+            }
         }
     }
 
