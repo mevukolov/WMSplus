@@ -19679,6 +19679,7 @@
         const sheet = workbook.Sheets[firstSheetName];
         normalizeWorksheetRange(sheet);
         const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: "" });
+        if (kind === "afterSaleMovement") return readAfterSaleMovementRows(rows);
         const headerIndex = findHeaderIndex(rows, kind);
         return rows.slice(headerIndex + 1).map((row, index) => normalizeRowByKind(row, headerIndex + index + 2, kind)).filter(Boolean);
     }
@@ -19688,19 +19689,11 @@
             packaging: ["id товара", "стоимость", "id тары"],
             pmPrimary: ["передача", "товар", "статус товара"],
             pmCarrier: ["тара", "мх"],
-            afterSaleMovement: ["товар", "дата статуса", "статус после реализации"],
         };
         const markers = markersByKind[kind] || [];
         const max = Math.min(rows.length, 30);
         for (let i = 0; i < max; i += 1) {
             const line = rows[i].map(normalizeText).join(" ").toLowerCase();
-            if (kind === "afterSaleMovement") {
-                const normalized = normalizeForMatch(line);
-                const oldFormat = normalized.includes("товар") && normalized.includes("дата статуса") && normalized.includes("статус после реализации");
-                const newFormat = normalized.includes("шк") && normalized.includes("время статуса") && normalized.includes("статус");
-                if (oldFormat || newFormat) return i;
-                continue;
-            }
             if (markers.every((marker) => line.includes(marker))) return i;
         }
         return 0;
@@ -19708,7 +19701,6 @@
 
     function normalizeRowByKind(row, rowNumber, kind) {
         if (kind === "packaging") return normalizePackagingRow(row, rowNumber);
-        if (kind === "afterSaleMovement") return normalizeAfterSaleMovementRow(row, rowNumber);
         if (kind === "pmCarrier") return normalizePmCarrierRow(row, rowNumber);
         return normalizePmPrimaryRow(row, rowNumber);
     }
@@ -19767,38 +19759,87 @@
         return { row_number: rowNumber, transfer, office: normalizeText(row[2]), time: normalizeText(row[3]), action: normalizeText(row[4]), employee: normalizeText(row[5]), carrier: normalizeText(row[6]) };
     }
 
-    function normalizeAfterSaleMovementRow(row, rowNumber) {
-        const v2Product = normalizeIdentifier(row[1]);
-        const v2StatusAt = parseDateTime(row[2]);
-        if (v2Product && v2StatusAt.ts && normalizeText(row[3])) {
-            const office = normalizeText(row[0]);
-            const block = normalizeText(row[5]);
-            return {
-                row_number: rowNumber,
-                office,
-                block,
-                product: v2Product,
-                realized_at: normalizeText(row[8]),
-                status_id: "",
-                status: normalizeText(row[3]),
-                // normalizeText(row[2]) просто stringify'ил сырое число --
-                // XLSX читается с cellDates:false, дата приходит Excel-
-                // серийным числом (напр. 46306.021...), не строкой. parseDateTime
-                // ниже (buildAfterSaleMovementPreview) это число распознаёт,
-                // а вот строку "46306.021..." -- уже нет, ни одна дата не
-                // проходила admission. v2StatusAt уже всё распарсил выше.
-                status_at: v2StatusAt.date,
-                mx: [office, block].filter(Boolean).join(" / "),
-                tare: normalizeIdentifier(row[6]),
-                employee_id: normalizeIdentifier(row[7]),
-                employee: "",
-                office_id: normalizeIdentifier(row[4]),
-                source_format: "after_sale_movement_v2",
-            };
+    const AFTER_SALE_COLUMN_LABELS = {
+        product: ["ШК", "Товар", "ID товара", "ШК товара", "Баркод"],
+        status: ["Статус после реализации", "Статус", "Статус товара", "Последний статус"],
+        status_at: ["Дата статуса", "Время статуса", "Дата и время статуса", "Дата статуса после реализации", "Время статуса после реализации", "Дата последнего статуса", "Время последнего статуса"],
+        realized_at: ["Дата реализации", "Время реализации", "Дата и время реализации", "Дата статуса ORS-WRR", "Дата статуса ORS", "Время статуса ORS"],
+        office: ["Офис", "Название офиса", "Склад"],
+        office_id: ["ID офиса", "Офис ID", "ID склада"],
+        block: ["Блок", "Название блока"],
+        status_id: ["ID статуса после реализации", "ID статуса", "Код статуса"],
+        mx: ["МХ", "MX", "Место хранения"],
+        tare: ["Тара", "ID тары", "Тара ID"],
+        employee_id: ["ID сотрудника", "Сотрудник ID"],
+        employee: ["Сотрудник", "ФИО сотрудника"],
+    };
+
+    function readAfterSaleMovementRows(rows) {
+        for (let index = 0; index < Math.min(rows.length, 30); index += 1) {
+            const headers = rows[index].map(normalizeHeaderKey);
+            const columns = {};
+            for (const [field, labels] of Object.entries(AFTER_SALE_COLUMN_LABELS)) {
+                columns[field] = labels.map((label) => headers.indexOf(normalizeHeaderKey(label))).find((column) => column >= 0);
+            }
+            if ([columns.product, columns.status, columns.status_at].some((column) => column === undefined)) continue;
+            return rows.slice(index + 1)
+                .map((row, offset) => normalizeAfterSaleMovementRow(row, index + offset + 2, columns))
+                .filter(Boolean);
         }
-        const product = normalizeIdentifier(row[2]);
-        if (!product) return null;
-        return { row_number: rowNumber, office: normalizeText(row[0]), block: normalizeText(row[1]), product, realized_at: normalizeText(row[3]), status_id: normalizeIdentifier(row[4]), status: normalizeText(row[5]), status_at: normalizeText(row[6]), mx: normalizeText(row[7]), tare: normalizeIdentifier(row[8]), employee_id: normalizeIdentifier(row[9]), employee: normalizeText(row[10]), source_format: "after_sale_movement_v1" };
+        throw new Error("Не распознаны столбцы «Движения после продажи». Нужны заголовки ШК (или Товар), Статус и Дата/Время статуса.");
+    }
+
+    function normalizeAfterSaleStatusAt(value) {
+        if (typeof value === "number") {
+            if (value < 1 || value >= 2958466) return "";
+            const date = excelSerialToDate(value);
+            if (!date) return "";
+            // Excel stores local wall-clock time. Keep the report's calendar
+            // day even when the corresponding UTC instant is the day before.
+            const iso = date.toISOString();
+            return Number.isInteger(value) ? iso.slice(0, 10) : iso.replace(/Z$/, "+03:00");
+        }
+        const raw = normalizeText(value);
+        const match = raw.match(/^(?:(\d{4})[./-](\d{1,2})[./-](\d{1,2})|(\d{1,2})[./-](\d{1,2})[./-](\d{2}|\d{4}))(?:[ T]((?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?)(?:\s*(Z|[+-]\d{2}:?\d{2}))?)?$/i);
+        if (!match) return "";
+        const year = match[1] || (match[6].length === 2 ? "20" + match[6] : match[6]);
+        const month = (match[2] || match[5]).padStart(2, "0");
+        const day = (match[3] || match[4]).padStart(2, "0");
+        const date = year + "-" + month + "-" + day;
+        if (formatIsoDate(Number(year), Number(month) - 1, Number(day)) !== date) return "";
+        if (!match[7]) return date;
+        const time = match[7].replace(/^\d:/, "0$&");
+        const stamp = date + "T" + time + (match[8] || "+03:00").toUpperCase();
+        return parseDateTime(stamp).ts ? stamp : "";
+    }
+
+    function normalizeAfterSaleMovementRow(row, rowNumber, columns) {
+        const cell = (field) => row[columns[field]];
+        const product = normalizeIdentifier(cell("product"));
+        if (!/^\d+$/.test(product)) return null;
+        const statusAt = normalizeAfterSaleStatusAt(cell("status_at"));
+        const statusId = normalizeIdentifier(cell("status_id"));
+        const status = normalizeText(cell("status")) || statusId;
+        if (!statusAt) throw new Error("Строка " + rowNumber + ", ШК " + product + ": некорректная дата статуса.");
+        if (!status || normalizeAfterSaleStatusAt(status)) throw new Error("Строка " + rowNumber + ", ШК " + product + ": некорректный статус.");
+        const office = normalizeText(cell("office"));
+        const block = normalizeText(cell("block"));
+        return {
+            row_number: rowNumber,
+            office,
+            block,
+            product,
+            realized_at: normalizeAfterSaleStatusAt(cell("realized_at")),
+            status_id: statusId,
+            status,
+            status_at: statusAt,
+            mx: normalizeText(cell("mx")) || [office, block].filter(Boolean).join(" / "),
+            tare: normalizeIdentifier(cell("tare")),
+            employee_id: normalizeIdentifier(cell("employee_id")),
+            employee: normalizeText(cell("employee")),
+            office_id: normalizeIdentifier(cell("office_id")),
+            source_format: columns.status_id === undefined ? "after_sale_movement_v2" : "after_sale_movement_v1",
+        };
     }
 
     async function readObjectWorkbookRows(file) {
@@ -22100,6 +22141,11 @@
 
     async function handleSingleFile(module, file, kind) {
         state.files.primary = file;
+        state.rows.primary = [];
+        state.preview = null;
+        state.specialCheck = null;
+        $("saveUpload").disabled = true;
+        renderPreview(null);
         $("fileName").textContent = "Файл выбран: " + file.name;
         setStatus("Читаю файл...");
         // loadStatusDictionary() without force only fetches once per session
@@ -22110,9 +22156,11 @@
         // writeoffDateInfoForRows() below always sees current terms, same as
         // the recalculate_wms_task_writeoff_dates RPC does.
         const [rows] = await Promise.all([readWorkbookRows(file, kind), loadStatusDictionary(true)]);
+        if (state.files.primary !== file) return;
+        const preview = await buildPreviewForModule(module, rows, [], state.activeDate);
+        if (state.files.primary !== file) return;
         state.rows.primary = rows;
-        state.specialCheck = null;
-        state.preview = await buildPreviewForModule(module, rows, [], state.activeDate);
+        state.preview = preview;
         renderPreview(state.preview);
         $("saveUpload").disabled = !state.preview.tasks.length;
         startSpecialBackground(module, rows, [], state.activeDate, state.preview.tasks.length ? "Предпросмотр готов. К сохранению: " + state.preview.tasks.length + "." : "Нет задач по текущим правилам.");
