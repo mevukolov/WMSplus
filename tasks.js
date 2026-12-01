@@ -11353,6 +11353,15 @@
     }
 
     function taskSearchMeta(row) {
+        if (row?.__kind === "ko") {
+            return [
+                KO_SECTION,
+                row.status === "Отклонено" || row.status === "Отправлено на снятие" ? row.status : row.task_status,
+                row.last_human_verdict,
+                "Исполнитель ID " + row.executor_employee_id,
+                "Заявка от " + formatRuDateTime(row.created_at),
+            ].filter(Boolean).join(" · ");
+        }
         if (row && row.__kind === "prespisok_action") {
             const payload = taskPayload(row);
             return [
@@ -11409,6 +11418,12 @@
     // table's second pill); a plain defer with no verdict gets a neutral
     // "deferred" tint instead, distinct from "not started" (no color at all).
     function taskSearchRowToneClass(row) {
+        if (row?.__kind === "ko") {
+            const tone = KO_VERDICT_TONES[row.last_human_verdict] || VERDICT_TONE[row.last_human_verdict];
+            if (tone) return " tone-" + tone;
+            if (row.task_status === "Завершено") return " tone-green";
+            if (row.task_status === "Отложено" || row.task_status === "Переоткрыто") return " tone-deferred";
+        }
         if (!row || row.__kind) return "";
         if (isAutoActualizedTask(row)) return " tone-green";
         const verdict = normalizeText(row.opp_verdict);
@@ -11419,7 +11434,15 @@
         return "";
     }
 
-    function renderTaskSearchResults(message) {
+    function openTaskSearchResult(row) {
+        setTaskSearchResultsVisible(false);
+        if (row.__kind === "ko") return openKoDetail(row.requestId);
+        if (row.__kind === "prespisok_action") return openPrespisokActionSearchDetail(row);
+        if (row.__kind === "two_shk_rep") return openTwoShkSearchDetail(row);
+        return openTaskDetail(row.id, isActiveReviewTask(row) ? "review" : "inactive");
+    }
+
+    function renderTaskSearchResults(message, warning) {
         const target = $("taskSearchResults");
         if (!target) return;
         const rows = state.taskSearch.rows || [];
@@ -11429,28 +11452,18 @@
             return;
         }
         if (!rows.length) {
-            target.innerHTML = "<div class='task-search-empty'>Ничего не нашёл. Проверь ШК или номер тары.</div>";
+            target.innerHTML = "<div class='task-search-empty'>" + escapeHtml(warning || "Ничего не нашёл. Проверь ШК, номер тары или ID.") + "</div>";
             setTaskSearchResultsVisible(true);
             return;
         }
         target.innerHTML = rows.map((row) => "<button class='task-search-row" + taskSearchRowToneClass(row) + "' type='button' data-search-task-id='" + escapeHtml(row.id) + "'>"
             + "<span class='task-search-title'>" + escapeHtml(displayTaskTitle(row)) + "</span>"
             + "<span class='task-search-meta'>" + escapeHtml(taskSearchMeta(row)) + "</span>"
-            + "</button>").join("");
+            + "</button>").join("") + (warning ? "<div class='task-search-empty'>" + escapeHtml(warning) + "</div>" : "");
         target.querySelectorAll("[data-search-task-id]").forEach((button) => {
             button.addEventListener("click", () => {
-                const id = button.dataset.searchTaskId || "";
-                setTaskSearchResultsVisible(false);
-                const row = findTaskRow(id);
-                if (row && row.__kind === "prespisok_action") {
-                    openPrespisokActionSearchDetail(row);
-                    return;
-                }
-                if (row && row.__kind === "two_shk_rep") {
-                    openTwoShkSearchDetail(row);
-                    return;
-                }
-                openTaskDetail(id, row && isActiveReviewTask(row) ? "review" : "inactive");
+                const row = findTaskRow(button.dataset.searchTaskId);
+                if (row) void openTaskSearchResult(row);
             });
         });
         setTaskSearchResultsVisible(true);
@@ -11595,9 +11608,21 @@
         return [normalizeTwoShkSearchRow(id, infos)];
     }
 
+    async function queryKoTaskSearch(db, query) {
+        const { data, error } = await db.rpc("wms_search_ko_requests", { p_query: query });
+        if (error) throw error;
+        return (data || []).map((row) => ({
+            ...row,
+            ...koRequestListRow(row),
+            id: "ko:" + row.id,
+            requestId: row.id,
+            __kind: "ko",
+        }));
+    }
+
     async function queryTaskSearch(value) {
         const db = supabaseDb();
-        if (!db) return [];
+        if (!db) return { rows: [] };
         const text = normalizeText(value);
         const id = normalizeIdentifier(text);
         const pattern = taskSearchPattern(text);
@@ -11615,7 +11640,17 @@
             queries.push(base().ilike("title", pattern).order("updated_at", { ascending: false }).limit(20));
             queries.push(base().ilike("search_text", pattern).order("updated_at", { ascending: false }).limit(20));
         }
-        const settled = await Promise.allSettled(queries);
+        let koUnavailable = false;
+        const [settled, prespisokRows, twoShkRows, koRows] = await Promise.all([
+            Promise.allSettled(queries),
+            id ? queryPrespisokActionSearch(db, id).catch(() => []) : [],
+            id ? queryTwoShkSearch(id).catch(() => []) : [],
+            queryKoTaskSearch(db, /^\d+$/.test(id) ? id : text).catch((error) => {
+                console.warn("Поиск заявок КО", error);
+                koUnavailable = true;
+                return [];
+            }),
+        ]);
         const errors = [];
         const byId = new Map();
         settled.forEach((result) => {
@@ -11631,16 +11666,12 @@
                 if (row && row.id && !byId.has(row.id)) byId.set(row.id, row);
             });
         });
-        const prespisokRows = id ? await queryPrespisokActionSearch(db, id).catch(() => []) : [];
-        prespisokRows.forEach((row) => {
+        [...prespisokRows, ...twoShkRows].forEach((row) => {
             if (row && row.id && !byId.has(row.id)) byId.set(row.id, row);
         });
-        const twoShkRows = id ? await queryTwoShkSearch(id).catch(() => []) : [];
-        twoShkRows.forEach((row) => {
-            if (row && row.id && !byId.has(row.id)) byId.set(row.id, row);
-        });
-        if (!byId.size && errors.length === settled.length && errors[0]) throw errors[0];
-        return Array.from(byId.values())
+        const tasksUnavailable = errors.length === settled.length && errors.length > 0;
+        if (!byId.size && !koRows.length && tasksUnavailable) throw errors[0];
+        const regularRows = Array.from(byId.values())
             .sort((a, b) => {
                 const aActive = isActiveReviewTask(a) ? 1 : 0;
                 const bActive = isActiveReviewTask(b) ? 1 : 0;
@@ -11648,14 +11679,27 @@
                 return (Number(b.source_price_sum) || 0) - (Number(a.source_price_sum) || 0);
             })
             .slice(0, 25);
+        const exactKoRows = [];
+        const otherKoRows = [];
+        koRows.forEach((row) => {
+            const exact = id === row.shk || id === row.executor_employee_id || id === row.requester_employee_id || text.toLowerCase() === row.requestId;
+            (exact ? exactKoRows : otherKoRows).push(row);
+        });
+        return {
+            rows: [...exactKoRows, ...regularRows, ...otherKoRows],
+            warning: koUnavailable ? "Не удалось выполнить поиск заявок КО."
+                : tasksUnavailable ? "Не удалось выполнить поиск обычных задач." : "",
+        };
     }
 
     function scheduleTaskSearch() {
         const input = $("taskSearchInput");
         const query = normalizeText(input && input.value);
         if (state.taskSearch.timer) clearTimeout(state.taskSearch.timer);
+        state.taskSearch.requestId++;
+        state.taskSearch.loading = false;
+        state.taskSearch.rows = [];
         if (query.length < 2) {
-            state.taskSearch.rows = [];
             setTaskSearchResultsVisible(false);
             return;
         }
@@ -11668,10 +11712,10 @@
         state.taskSearch.requestId = requestId;
         state.taskSearch.loading = true;
         try {
-            const rows = await queryTaskSearch(query);
+            const { rows, warning } = await queryTaskSearch(query);
             if (requestId !== state.taskSearch.requestId) return;
             state.taskSearch.rows = rows;
-            renderTaskSearchResults();
+            renderTaskSearchResults(null, warning);
         } catch (error) {
             if (requestId !== state.taskSearch.requestId) return;
             state.taskSearch.rows = [];
@@ -25367,9 +25411,7 @@
         $("taskSearchInput").addEventListener("keydown", (event) => {
             if (event.key === "Enter" && (state.taskSearch.rows || []).length) {
                 event.preventDefault();
-                const row = state.taskSearch.rows[0];
-                setTaskSearchResultsVisible(false);
-                openTaskDetail(row.id, isActiveReviewTask(row) ? "review" : "inactive");
+                void openTaskSearchResult(state.taskSearch.rows[0]);
             }
             if (event.key === "Escape") setTaskSearchResultsVisible(false);
         });

@@ -131,6 +131,35 @@
         return (data || []).map((row) => ({ __kind: "task", row }));
     }
 
+    function koSearchStatus(row) {
+        if (["Отклонено", "Завершено", "Отправлено на снятие", "Требуется перенос"].includes(row.status)) return row.status;
+        if (!row.shk) return "Требуется ШК";
+        if (Date.parse(row.reopen_after) > Date.now()) return "Отложено";
+        return row.reopen_after || row.reopened_at ? "Переоткрыто" : "Не начато";
+    }
+
+    async function searchKoRequests(query, date) {
+        const client = db();
+        if (!client) return [];
+        const { data, error } = await client.rpc("wms_search_ko_requests", {
+            p_query: query || null,
+            p_date: date || null,
+        });
+        if (error) throw error;
+        return (data || []).map((row) => ({
+            __kind: "ko",
+            row: {
+                ...row,
+                id: "ko:" + row.id,
+                ko_request_id: row.id,
+                title: row.shk ? "ШК " + row.shk : "Исполнитель ID " + row.executor_employee_id,
+                task_type: "КО",
+                task_status: koSearchStatus(row),
+                opp_verdict: row.verdict,
+            },
+        }));
+    }
+
     async function searchTwoShk(query, date, tags) {
         const client = db();
         if (!client) return [];
@@ -166,6 +195,7 @@
         const noFilter = state.incidents.size === 0;
         const wantNoShk = noFilter || state.incidents.has("Без ШК");
         const wantTasks = noFilter || state.incidents.has("Два ШК") || state.incidents.has("Пустая упаковка") || state.incidents.has("Разбор ОПП");
+        const wantKo = noFilter || state.incidents.has("Разбор ОПП");
         const wantTwoShk = noFilter || state.incidents.has("Два ШК") || state.incidents.has("Пустая упаковка");
         // "Разбор ОПП" (or no filter at all) means "any task, no tag
         // requirement" -- only pass a real tag constraint when neither of
@@ -187,10 +217,17 @@
         if (wantTwoShk) jobs.push(searchTwoShk(query, date, twoShkTags).catch((error) => { console.error("[search] два шк:", error); return []; }));
         if (wantNoShk) jobs.push(searchNoShk(query, date).catch((error) => { console.error("[search] без ШК:", error); return []; }));
         if (wantTasks) jobs.push(searchTasks(query, date, taskTags).catch((error) => { console.error("[search] задачи:", error); return []; }));
+        let koUnavailable = false;
+        if (wantKo) jobs.push(searchKoRequests(query, date).catch((error) => {
+            console.error("[search] КО:", error);
+            koUnavailable = true;
+            return [];
+        }));
 
         try {
             const results = (await Promise.all(jobs)).flat();
             renderResults(results, query);
+            if (koUnavailable) setStatus("Не удалось выполнить поиск заявок КО.", true);
         } finally {
             state.searching = false;
             $("searchBtn").disabled = false;
@@ -202,7 +239,9 @@
 
     function taskStatusPillHtml(row) {
         const status = normalizeText(row.task_status) || "-";
-        const tone = status === "Завершено" ? "tone-green" : status === "Отложено" ? "tone-yellow" : "";
+        const tone = ["Завершено", "Отправлено на снятие"].includes(status) ? "tone-green"
+            : ["Отложено", "Требуется перенос"].includes(status) ? "tone-yellow"
+            : status === "Отклонено" ? "tone-red" : "";
         return "<span class='search-card-pill" + (tone ? " " + tone : "") + "'>" + escapeHtmlLocal(status) + "</span>";
     }
 
@@ -267,6 +306,16 @@
 
     function taskMatchLineHtml(row, query) {
         const q = normalizeText(query);
+        if (row.ko_request_id) {
+            return [
+                formatDateTime(row.created_at),
+                row.shk ? "Исполнитель ID " + row.executor_employee_id : "",
+                "Заявитель ID " + row.requester_employee_id,
+                q && row.ko_request_id.includes(q.toLowerCase()) ? row.ko_request_id : "",
+                row.writeoff_type,
+                row.defect_type,
+            ].filter(Boolean).map((value) => highlightHtml(value, q)).join(" · ");
+        }
         if (!q) return escapeHtmlLocal(row.task_type || "");
         const ident = q.replace(/\s+/g, "");
         if (Array.isArray(row.source_shk_ids) && row.source_shk_ids.includes(ident)) return "ШК <mark class='search-hl'>" + escapeHtmlLocal(ident) + "</mark>";
@@ -339,9 +388,9 @@
         two_shk: { title: "Два ШК и Пустая упаковка", render: twoShkCardHtml },
         no_shk: { title: "Товар «Без ШК»", render: noShkCardHtml },
         task: { title: "Разбор ОПП / Задачи", render: taskCardHtml },
+        ko: { title: "Разбор ОПП / КО", render: taskCardHtml },
     };
-    // Priority order: 2shk_rep first, then без ШК, tasks last.
-    const GROUP_ORDER = ["two_shk", "no_shk", "task"];
+    const GROUP_ORDER = ["two_shk", "no_shk", "task", "ko"];
 
     function renderResults(hits, query) {
         const wrap = $("searchResults");
@@ -452,7 +501,37 @@
             + "</div>";
     }
 
+    async function loadKoSearchHistory(client, id) {
+        const { data, error } = await client.rpc("wms_ko_review_detail", { p_id: id });
+        if (error || !data) return { error: error || new Error("Заявка не найдена.") };
+        const history = [{ label: "Заявка создана", at: data.created_at }, ...(data.history || [])];
+        if (data.reopen_after && Date.parse(data.reopen_after) <= Date.now()) {
+            history.push({ label: "Заявка переоткрыта автоматически", at: data.reopen_after });
+        }
+        return {
+            data: history.map((entry) => ({
+                created_at: entry.at,
+                actor_employee_id: entry.employee_id,
+                payload: {
+                    verdict: entry.label,
+                    comment: [
+                        entry.shk && "ШК " + entry.shk,
+                        entry.writeoff_type && "Тип списания: " + entry.writeoff_type,
+                        entry.defect_type && "Тип дефекта: " + entry.defect_type,
+                        entry.comment,
+                        entry.liable_employee_id && "Виновный ID " + entry.liable_employee_id,
+                    ].filter(Boolean).join(" · "),
+                    reopen_after: entry.reopen_after,
+                    extra_value: entry.url,
+                },
+            })),
+        };
+    }
+
+    let taskHistoryRequestId = 0;
+
     async function openTaskHistory(taskId) {
+        const requestId = ++taskHistoryRequestId;
         const row = taskRowsById.get(taskId);
         $("searchHistoryTitle").textContent = (row && row.title) || "Задача";
         $("searchHistorySub").textContent = row ? [row.task_type, row.task_status, row.opp_verdict].filter((v) => v && v !== "Не выбран").join(" · ") : "";
@@ -465,11 +544,13 @@
         $("searchHistoryModal").setAttribute("aria-hidden", "false");
         const client = db();
         if (!client) return;
-        const { data, error } = await client
-            .from("wms_task_history")
-            .select("event_type,actor_name,actor_employee_id,payload,created_at")
-            .eq("task_id", taskId)
-            .order("created_at", { ascending: true });
+        const { data, error } = row?.ko_request_id
+            ? await loadKoSearchHistory(client, row.ko_request_id)
+            : await client.from("wms_task_history")
+                .select("event_type,actor_name,actor_employee_id,payload,created_at")
+                .eq("task_id", taskId)
+                .order("created_at", { ascending: true });
+        if (requestId !== taskHistoryRequestId) return;
         if (error) {
             $("searchHistoryList").innerHTML = "<p class='search-history-empty'>Не удалось загрузить: " + escapeHtmlLocal(error.message) + "</p>";
             return;
@@ -482,6 +563,7 @@
     }
 
     function closeTaskHistory() {
+        taskHistoryRequestId++;
         $("searchHistoryModal").classList.remove("active");
         $("searchHistoryModal").setAttribute("aria-hidden", "true");
     }
