@@ -623,7 +623,7 @@
         #taskDetailModal { z-index: 4300; }
         #specialInfoModal { z-index: 4450; }
         #prespisokSecondLineModal { z-index: 4250; }
-        #prespisokJournalModal { z-index: 4250; }
+        #prespisokJournalModal, #koJournalModal { z-index: 4250; }
         #prespisokJournalDetailModal { z-index: 4350; }
         #editTareTaskModal,
         #deferTaskModal,
@@ -1759,6 +1759,14 @@
         .ko-task-form .task-compose-extra { margin: 8px 0; }
         .ko-shk-input { flex: 1 1 auto; }
         .ko-task-form .review-status:empty { display: none; }
+        #koJournalModal.side-drawer-modal .tasks-flow-card { width: min(720px, 100%); max-width: 100%; }
+        #koJournalWrap .review-table-scroll { max-height: none; }
+        .ko-journal-task { min-height: 32px; text-align: left; }
+        .ko-journal-footer { display: flex; justify-content: center; padding: 12px; }
+        .ko-journal-enter { animation: tasksRiseIn .28s cubic-bezier(.22,.9,.28,1.05) both; }
+        @media (prefers-reduced-motion: reduce) {
+            #koJournalModal.upload-work, #koJournalModal.upload-work .tasks-flow-card, .ko-journal-enter { animation: none; }
+        }
         .task-complete-btn { min-height: 56px; justify-content: center; font-size: 16px; background: #16a34a; border-color: #16a34a; }
         .task-complete-btn:hover { background: #15803d; border-color: #15803d; }
         .task-complete-btn:disabled { opacity: .48; background: #94a3b8; border-color: #94a3b8; cursor: not-allowed; transform: none; box-shadow: none; }
@@ -3216,8 +3224,18 @@
 
 <section id="taskDetailModal" class="tasks-flow-modal upload-work" role="dialog" aria-modal="true" aria-label="Карточка задачи" aria-hidden="true">
     <div id="flowWhyPanel" class="flow-why-panel"></div>
-    <div id="taskDetailWrap" class="tasks-flow-card task-detail-card"></div>
+    <div id="taskDetailWrap" class="tasks-flow-card task-detail-card" tabindex="-1"></div>
     <div id="flowSidePanel" class="flow-side-panel"></div>
+</section>
+
+<section id="koJournalModal" class="tasks-flow-modal upload-work side-drawer-modal" role="dialog" aria-modal="true" aria-labelledby="koJournalTitle" aria-hidden="true">
+    <div class="tasks-flow-card tasks-flow-card-wide">
+        <div class="work-head">
+            <h3 id="koJournalTitle" class="work-title">История заявок КО</h3>
+            <button id="closeKoJournal" class="btn btn-square" type="button" aria-label="Закрыть">×</button>
+        </div>
+        <div id="koJournalWrap" class="review-table-card drawer-body-scroll"></div>
+    </div>
 </section>
 
 <section id="flowTaskModal" class="tasks-flow-modal upload-work" aria-hidden="true">
@@ -4058,7 +4076,7 @@
 
 <script src="ui.js"></script>
 <script src="task-verdicts.js"></script>
-<script src="tasks.js?v=20261201-ko-trend"></script>
+<script src="tasks.js?v=20261201-ko-history"></script>
 <script src="print-tspl.js"></script>
 <script src="no_shk_zone.js"></script>
 <script src="intake_search.js"></script>

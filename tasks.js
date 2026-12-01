@@ -564,6 +564,7 @@
         CANCELLATION_AFTER_WRITEOFF_VERDICT,
     ];
     const KO_SECTION = "КО";
+    const KO_JOURNAL_PAGE_SIZE = 50;
     const KO_VERDICT_ACTIONS = {
         "Вина исполнителя": "reject",
         "Отправлен запрос": "send_request",
@@ -895,7 +896,7 @@
             noShkReadyCount: null,
             noShkReadyCountFetchedAt: 0,
         },
-        ko: { rows: [], loadPromise: null, error: "", detailId: "", detail: null, reopenTimer: null },
+        ko: { rows: [], loadPromise: null, error: "", detailId: "", detail: null, reopenTimer: null, journal: null },
         pureLosses: {
             rows: [],
             recentRows: [],
@@ -2425,6 +2426,7 @@
         setFlowModalOpen("masterWork", false);
         setFlowModalOpen("backfillCalendarModal", false);
         closeTaskDetail();
+        closeKoJournal();
         setFlowModalOpen("flowTaskModal", false);
         setFlowModalOpen("flowSkipModal", false);
         setFlowModalOpen("flowConflictModal", false);
@@ -9624,6 +9626,7 @@
         if (!btn) return;
         const show = Boolean(config);
         btn.classList.toggle("is-away", !show);
+        btn.tabIndex = show ? 0 : -1;
         if (show) {
             btn.textContent = config.icon;
             btn.title = config.title;
@@ -9971,9 +9974,10 @@
 
     function renderReviewContextTools() {
         const tab = state.review.activeTab;
+        const koOpen = tab === REVIEW_TAB_TASKS && state.requests.sectionExpanded && state.requests.activeSection === KO_SECTION;
         const memoryConfig = tab === REVIEW_TAB_PRESORT
             ? { icon: "+", title: "Запомнить ШК", handler: () => openRememberShkModal() }
-            : null;
+            : koOpen ? { icon: "◷", title: "История заявок КО", handler: openKoJournal } : null;
         let sectionConfig = null;
         if (tab === REVIEW_TAB_PRESORT && state.review.sectionExpanded) {
             const section = state.review.activeSection;
@@ -10349,6 +10353,79 @@
         return state.ko.loadPromise;
     }
 
+    function openKoJournal() {
+        state.ko.journal = { rows: [], loading: false, hasMore: true, error: "" };
+        setFlowModalOpen("koJournalModal", true);
+        $("closeKoJournal").focus();
+        void loadKoJournalPage();
+    }
+
+    function closeKoJournal() {
+        state.ko.journal = null;
+        setFlowModalOpen("koJournalModal", false);
+    }
+
+    function dismissKoJournal() {
+        closeKoJournal();
+        $("reviewMemoryContextBtn").focus({ preventScroll: true });
+    }
+
+    async function loadKoJournalPage() {
+        const journal = state.ko.journal;
+        if (!journal || journal.loading || !journal.hasMore) return;
+        const cursor = journal.rows.at(-1);
+        journal.loading = true;
+        journal.error = "";
+        renderKoJournal();
+        try {
+            const db = supabaseDb();
+            if (!db) throw new Error("Нет подключения к базе.");
+            const { data, error } = await db.rpc("wms_ko_request_history", {
+                p_before_created_at: cursor?.created_at || null,
+                p_before_id: cursor?.id || null,
+            });
+            if (error) throw error;
+            if (!Array.isArray(data)) throw new Error("Не удалось прочитать историю заявок.");
+            journal.rows.push(...data.slice(0, KO_JOURNAL_PAGE_SIZE));
+            journal.hasMore = data.length > KO_JOURNAL_PAGE_SIZE;
+        } catch (error) {
+            journal.error = error.message || "Не удалось загрузить историю заявок.";
+        } finally {
+            journal.loading = false;
+            if (state.ko.journal === journal) renderKoJournal(!cursor && !journal.error);
+        }
+    }
+
+    function renderKoJournal(entering = false) {
+        const journal = state.ko.journal;
+        const target = $("koJournalWrap");
+        const scroll = target.scrollTop;
+        if (!journal.rows.length && journal.loading) {
+            target.innerHTML = mobileCurveLoaderHtml("Загружаем историю заявок…", "koJournalLoaderFill");
+            return;
+        }
+        const rows = journal.rows.map((row) => {
+            const status = ["Отклонено", "Отправлено на снятие"].includes(row.status) ? row.status : koTaskStatus(row);
+            const tone = status === "Отклонено" ? " tone-red" : status === "Отправлено на снятие" ? " tone-green" : "";
+            const title = koRequestListRow(row).title;
+            return "<tr class='review-click-row' data-ko-journal-id='" + escapeHtml(row.id) + "'>"
+                + "<td class='review-wrap-cell'><button class='review-sort-btn ko-journal-task' id='koJournalTask-" + escapeHtml(row.id)
+                + "' type='button'>" + escapeHtml(title) + "</button><div class='review-task-sub'>Разделение "
+                + escapeHtml(formatRuDate(row.separation_date)) + "</div></td>"
+                + "<td>" + escapeHtml(formatRuDateTime(row.created_at)) + "</td>"
+                + "<td class='review-price-cell' style='" + priceStyle(row.writeoff_amount) + "'>" + escapeHtml(formatMoney(row.writeoff_amount)) + "</td>"
+                + "<td><span class='review-pill" + tone + "'>" + escapeHtml(status) + "</span></td></tr>";
+        }).join("");
+        const table = rows ? "<div class='review-table-scroll" + (entering ? " ko-journal-enter" : "") + "'><table class='review-data-table'>"
+            + "<thead><tr><th>Заявка</th><th>Создана</th><th>Сумма списания</th><th>Статус</th></tr></thead><tbody>"
+            + rows + "</tbody></table></div>" : "";
+        const message = journal.error || (!rows ? "Заявок пока нет." : "");
+        const footer = journal.hasMore ? "<div class='ko-journal-footer'><button type='button' class='btn btn-outline' data-ko-journal-more"
+            + (journal.loading ? " disabled" : "") + ">" + (journal.loading ? "Загружаем…" : journal.error ? "Повторить" : "Показать ещё") + "</button></div>" : "";
+        target.innerHTML = table + (message ? "<div class='empty-state' role='status'>" + escapeHtml(message) + "</div>" : "") + footer;
+        target.scrollTop = scroll;
+    }
+
     async function openKoDetail(id) {
         closeTaskVerdictPicker();
         if (state.flow.embedded) setFlowEmbeddedMode(false);
@@ -10357,12 +10434,14 @@
         state.taskDetail.rowId = "";
         state.ko.detailId = id;
         state.ko.detail = null;
+        if (state.ko.journal) $("koJournalModal").inert = true;
         const target = $("taskDetailWrap");
         target.innerHTML = "<div class='task-detail-head'><h3 class='task-detail-title'>Заявка КО</h3>"
             + "<button type='button' class='btn btn-square' data-ko-close aria-label='Закрыть'>×</button></div>"
             + "<div class='task-detail-body'><div class='empty-state' role='status'>Загружаю карточку…</div></div>";
         target.querySelector("[data-ko-close]").addEventListener("click", closeTaskDetail);
         setFlowModalOpen("taskDetailModal", true);
+        if (state.ko.journal) target.focus({ preventScroll: true });
         try {
             const { data, error } = await supabaseDb().rpc("wms_ko_review_detail", { p_id: id });
             if (error || !data) throw error || new Error("Заявка не найдена.");
@@ -10526,6 +10605,11 @@
                 const tone = KO_VERDICT_TONES[data.verdict] || VERDICT_TONE[data.verdict];
                 if (action === "recount_sent") void playTaskCompletionCelebration("green");
                 else if (tone) void playTaskCompletionCelebration(tone);
+            }
+            if (state.ko.journal) {
+                const journal = state.ko.journal;
+                journal.rows = journal.rows.map((item) => item.id === data.id ? data : item);
+                renderKoJournal();
             }
             await state.ko.loadPromise;
             void loadKoRequests();
@@ -11141,6 +11225,7 @@
     }
 
     function closeTaskDetail() {
+        const koJournalTask = state.ko.journal && state.ko.detailId;
         state.ko.detailId = "";
         state.ko.detail = null;
         closeTaskVerdictPicker();
@@ -11153,6 +11238,10 @@
         // classic overlay for ~260ms while is-closing plays.
         if (state.flow.embedded) setFlowEmbeddedMode(false);
         setFlowModalOpen("taskDetailModal", false);
+        if (koJournalTask) {
+            $("koJournalModal").inert = false;
+            $("koJournalTask-" + koJournalTask)?.focus({ preventScroll: true });
+        }
     }
 
     const TASK_CELEBRATION_ICONS = { green: "✓", yellow: "◴", red: "✕" };
@@ -25632,12 +25721,26 @@
         $("backfillCalendarModal").addEventListener("click", (event) => { if (event.target === $("backfillCalendarModal")) setFlowModalOpen("backfillCalendarModal", false); });
         $("prespisokSecondLineModal").addEventListener("click", (event) => { if (event.target === $("prespisokSecondLineModal")) setFlowModalOpen("prespisokSecondLineModal", false); });
         $("prespisokJournalModal").addEventListener("click", (event) => { if (event.target === $("prespisokJournalModal")) closePrespisokJournalModal(); });
+        $("closeKoJournal").addEventListener("click", dismissKoJournal);
+        $("koJournalModal").addEventListener("click", (event) => { if (event.target === $("koJournalModal")) dismissKoJournal(); });
+        $("koJournalWrap").addEventListener("click", (event) => {
+            if (event.target.closest("[data-ko-journal-more]")) {
+                void loadKoJournalPage();
+                return;
+            }
+            const row = event.target.closest("[data-ko-journal-id]");
+            if (row) void openKoDetail(row.dataset.koJournalId);
+        });
         document.addEventListener("keydown", (event) => {
             if (event.key !== "Escape") return;
             if (state.ko.detailId) {
                 if ($("reopenConfirmModal").classList.contains("active")) closeReopenConfirm();
                 else if ($("taskVerdictPicker")?.classList.contains("is-open")) closeTaskVerdictPicker();
                 else closeTaskDetail();
+                return;
+            }
+            if (state.ko.journal) {
+                dismissKoJournal();
                 return;
             }
             if ($("specialInfoModal").classList.contains("active")) {
