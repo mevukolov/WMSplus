@@ -570,7 +570,7 @@
         "Отправлен запрос": "send_request",
         "Требуется перенос": "request_transfer",
     };
-    const KO_VERDICT_TONES = { "Вина исполнителя": "red", "Требуется перенос": "yellow", "Отправлено на пересчет": "green" };
+    const KO_VERDICT_TONES = { "Вина исполнителя": "red", "Нет разделения": "red", "Требуется перенос": "yellow", "Отправлено на пересчет": "green" };
     // Стартовые привязки для миграции и старого клиента. Рабочий источник
     // после миграции — wms_violation_types.zones, который редактируется во
     // вкладке «Нарушения» Маршрутизатора.
@@ -10474,7 +10474,9 @@
                 actor_employee_id: entry.employee_id,
                 payload: {
                     verdict: entry.label,
-                    comment: [entry.shk && "ШК " + entry.shk, entry.comment,
+                    comment: [entry.shk && "ШК " + entry.shk,
+                        entry.writeoff_type && "Тип списания: " + entry.writeoff_type,
+                        entry.defect_type && "Тип дефекта: " + entry.defect_type, entry.comment,
                         entry.liable_employee_id && "Виновный ID " + entry.liable_employee_id].filter(Boolean).join(" · "),
                     reopen_after: entry.reopen_after,
                     extra_value: koHttpUrl(entry.url),
@@ -10488,8 +10490,13 @@
         const message = "<div class='review-status' role='status'></div></form>";
         if (status === "Требуется ШК") {
             return "<form class='task-form task-compose ko-task-form' data-ko-action='set_shk'><div class='task-compose-bar'>"
-                + "<input class='ko-shk-input' name='shk' inputmode='numeric' pattern='[0-9]{1,32}' maxlength='32' required placeholder='Введите ШК' aria-label='ШК'>"
-                + submit("Сохранить ШК") + "</div>" + message;
+                + "<div class='task-compose-extra ko-shk-fields'>"
+                + "<div class='task-compose-field'><label for='koShk'>ШК</label><input id='koShk' name='shk' inputmode='numeric' pattern='[0-9]{1,32}' maxlength='32' required></div>"
+                + "<div class='task-compose-field'><label for='koWriteoffType'>Тип списания</label><input id='koWriteoffType' name='writeoff_type' type='text' required></div>"
+                + "<div class='task-compose-field'><label for='koDefectType'>Тип дефекта</label><input id='koDefectType' name='defect_type' type='text' required></div></div>"
+                + submit("Сохранить данные") + "</div>"
+                + "<button class='btn btn-outline btn-danger' type='button' data-ko-no-separation>Нет разделения</button>"
+                + message;
         }
         if (status === "Требуется перенос" && row.can_send_recount) {
             return "<form class='task-form ko-task-form' data-ko-action='recount_sent'>"
@@ -10528,12 +10535,22 @@
 
     function updateKoActionForm(form) {
         const button = form.querySelector(".task-compose-send");
-        if (!button || button.dataset.saving) return;
+        const noSeparation = form.querySelector("[data-ko-no-separation]");
+        const saving = Boolean(form.dataset.saving);
+        if (noSeparation) noSeparation.disabled = saving;
+        if (!button) return;
+        if (saving) {
+            button.disabled = true;
+            return;
+        }
         const verdict = $("taskVerdictInput")?.value;
-        const comment = form.elements.namedItem("comment");
+        const requiredTextValid = ["comment", "writeoff_type", "defect_type"].every((name) => {
+            const field = form.elements.namedItem(name);
+            return !field?.required || Boolean(field.value.trim());
+        });
         const url = form.elements.namedItem("url");
         const ready = form.checkValidity() && (form.dataset.koAction !== "verdict" || Boolean(KO_VERDICT_ACTIONS[verdict]))
-            && (!comment?.required || Boolean(comment.value.trim())) && (!url || Boolean(koHttpUrl(url.value)));
+            && requiredTextValid && (!url || Boolean(koHttpUrl(url.value)));
         const wasVisible = button.classList.contains("is-visible");
         button.disabled = !ready;
         button.classList.toggle("is-visible", ready);
@@ -10548,6 +10565,8 @@
         const requester = [row.requester_full_name, row.requester_employee_id && "ID " + row.requester_employee_id].filter(Boolean).join(" · ");
         const info = taskInfoItem("Заявитель", requester) + taskInfoItem("ID исполнителя", row.executor_employee_id)
             + taskInfoItem("Дата разделения", formatRuDate(row.separation_date)) + taskInfoItem("ШК", row.shk)
+            + (row.writeoff_type ? taskInfoItem("Тип списания", row.writeoff_type) : "")
+            + (row.defect_type ? taskInfoItem("Тип дефекта", row.defect_type) : "")
             + (status === "Отложено" ? taskInfoItem("Переоткрытие", formatRuDateTime(row.reopen_after)) : "");
         const reopen = status === "Отложено"
             ? "<button type='button' class='btn btn-square' data-ko-reopen title='Переоткрыть задачу' aria-label='Переоткрыть задачу'>↻</button>" : "";
@@ -10573,6 +10592,9 @@
         $("taskVerdictInput")?.addEventListener("change", (event) => renderKoVerdictFields(event.currentTarget));
         const form = target.querySelector("form");
         if (!form) return;
+        const statusNode = form.querySelector("[role='status']");
+        const noSeparation = form.querySelector("[data-ko-no-separation]");
+        noSeparation?.addEventListener("click", () => void applyKoAction(row, "no_separation", {}, noSeparation, statusNode));
         form.addEventListener("input", (event) => {
             if (event.target.id === "koComment") autoGrowTextarea(event.target);
             updateKoActionForm(form);
@@ -10581,18 +10603,22 @@
             event.preventDefault();
             const action = form.dataset.koAction === "verdict" ? KO_VERDICT_ACTIONS[$("taskVerdictInput").value] : form.dataset.koAction;
             if (action) void applyKoAction(row, action, Object.fromEntries(new FormData(form)),
-                form.querySelector("button[type='submit']"), form.querySelector("[role='status']"));
+                form.querySelector("button[type='submit']"), statusNode);
         });
     }
 
     async function applyKoAction(row, action, fields, button, status) {
-        if (button.disabled) return false;
+        const form = button.form;
+        if (button.disabled || form?.dataset.saving) return false;
         if (fields.url && !koHttpUrl(fields.url)) {
             status.textContent = "Укажите ссылку, начинающуюся с http:// или https://.";
             return false;
         }
+        if (form) {
+            form.dataset.saving = "true";
+            updateKoActionForm(form);
+        }
         button.disabled = true;
-        button.dataset.saving = "true";
         status.textContent = "Сохраняем…";
         try {
             const { data, error } = await supabaseDb().rpc("wms_ko_review_apply", {
@@ -10603,7 +10629,11 @@
                 state.ko.detail = data;
                 animateTaskDetailCardResize(renderKoDetail);
                 const tone = KO_VERDICT_TONES[data.verdict] || VERDICT_TONE[data.verdict];
-                if (action === "recount_sent") void playTaskCompletionCelebration("green");
+                if (action === "no_separation") {
+                    void playTaskCompletionCelebration("red").then(() => {
+                        if (state.ko.detail === data) closeTaskDetail();
+                    });
+                } else if (action === "recount_sent") void playTaskCompletionCelebration("green");
                 else if (tone) void playTaskCompletionCelebration(tone);
             }
             if (state.ko.journal) {
@@ -10619,8 +10649,10 @@
             return false;
         } finally {
             button.disabled = false;
-            delete button.dataset.saving;
-            if (button.form?.isConnected) updateKoActionForm(button.form);
+            if (form) {
+                delete form.dataset.saving;
+                if (form.isConnected) updateKoActionForm(form);
+            }
         }
     }
 
