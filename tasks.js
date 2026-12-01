@@ -563,6 +563,7 @@
         "2-я линия предсписка",
         CANCELLATION_AFTER_WRITEOFF_VERDICT,
     ];
+    const KO_SECTION = "КО";
     // Стартовые привязки для миграции и старого клиента. Рабочий источник
     // после миграции — wms_violation_types.zones, который редактируется во
     // вкладке «Нарушения» Маршрутизатора.
@@ -888,6 +889,7 @@
             noShkReadyCount: null,
             noShkReadyCountFetchedAt: 0,
         },
+        ko: { rows: [], loadPromise: null, error: "", detailId: "", detail: null, reopenTimer: null },
         pureLosses: {
             rows: [],
             recentRows: [],
@@ -2417,6 +2419,7 @@
         setFlowModalOpen("masterWork", false);
         setFlowModalOpen("backfillCalendarModal", false);
         setFlowModalOpen("taskDetailModal", false);
+        closeKoDetail();
         if (state.flow.embedded) setFlowEmbeddedMode(false);
         setFlowModalOpen("flowTaskModal", false);
         setFlowModalOpen("flowSkipModal", false);
@@ -4946,7 +4949,10 @@
         const uploadsFromReviewBtn = $("openUploadsFromReview");
         if (uploadsFromReviewBtn) uploadsFromReviewBtn.title = index === REVIEW_TAB_PURE_LOSSES ? "Загрузить чистые списания" : "Выгрузки";
         slidePagerTo(index);
-        if (index === REVIEW_TAB_TASKS) void scanIncomingFlowDuplicates();
+        if (index === REVIEW_TAB_TASKS) {
+            void scanIncomingFlowDuplicates();
+            void loadKoRequests();
+        }
         if (index === REVIEW_TAB_INACTIVE) {
             renderInactive();
             if (!state.inactive.loaded && !state.inactive.loading) void loadInactiveTasks();
@@ -5324,6 +5330,7 @@
 
     async function loadReviewTasks() {
         if (state.review.loadPromise) return state.review.loadPromise;
+        if (state.view === "review" && state.review.activeTab === REVIEW_TAB_TASKS) void loadKoRequests();
         const db = supabaseDb();
         if (!db) {
             setReviewStatus("Supabase SDK не загрузился.", "error");
@@ -9112,6 +9119,7 @@
             const section = requestSectionName(row);
             if (section && grouped.has(section)) grouped.get(section).push(row);
         });
+        grouped.set(KO_SECTION, state.ko.rows.filter((row) => !koIsDeferred(row)));
         return grouped;
     }
 
@@ -10261,6 +10269,242 @@
         if (type === "error" && message) toast(message, "error");
     }
 
+    function koIsDeferred(row) {
+        return Date.parse(row.reopen_after) > Date.now();
+    }
+
+    function koTaskStatus(row) {
+        if (row.status === "Требуется перенос") return row.status;
+        if (["Отклонено", "Завершено", "Отправлено на снятие"].includes(row.status)) return "Завершено";
+        if (!row.shk) return "Требуется ШК";
+        if (koIsDeferred(row)) return "Отложено";
+        return row.reopen_after || row.reopened_at ? "Переоткрыто" : "Не начато";
+    }
+
+    function scheduleKoReopen() {
+        clearTimeout(state.ko.reopenTimer);
+        const next = state.ko.rows.reduce((at, row) => koIsDeferred(row) ? Math.min(at, Date.parse(row.reopen_after)) : at, Infinity);
+        if (!Number.isFinite(next)) return;
+        state.ko.reopenTimer = setTimeout(() => {
+            if (state.ko.detail?.reopen_after && !$("koVerdict") && !koIsDeferred(state.ko.detail)) renderKoDetail();
+            if (state.view === "review" && state.review.activeTab === REVIEW_TAB_TASKS) renderRequests();
+            scheduleKoReopen();
+        }, Math.max(0, next - Date.now()));
+    }
+
+    function loadKoRequests() {
+        if (state.ko.loadPromise) return state.ko.loadPromise;
+        const db = supabaseDb();
+        if (!db) return;
+        state.ko.loadPromise = (async () => {
+            try {
+                const { data, error } = await db.rpc("wms_ko_review_queue");
+                if (error) throw error;
+                state.ko.rows = data || [];
+                state.ko.error = "";
+                scheduleKoReopen();
+            } catch (error) {
+                state.ko.error = error.message || "Не удалось загрузить заявки КО.";
+            } finally {
+                state.ko.loadPromise = null;
+                if (state.view === "review" && state.review.activeTab === REVIEW_TAB_TASKS) renderRequests();
+            }
+        })();
+        return state.ko.loadPromise;
+    }
+
+    function koRequestTable(rows) {
+        const body = rows.map((row) => {
+            const status = koTaskStatus(row);
+            const verdict = status === "Отложено" ? "Отправлен запрос · до " + formatRuDateTime(row.reopen_after)
+                : status === "Переоткрыто" ? "—" : row.verdict || "—";
+            return "<tr><td><button type='button' class='review-sort-btn' data-ko-detail='" + escapeHtml(row.id) + "'>"
+                + escapeHtml(row.shk ? "ШК " + row.shk : "Исполнитель ID " + row.executor_employee_id) + "</button></td>"
+                + "<td>" + escapeHtml(formatRuDate(row.separation_date)) + "</td>"
+                + "<td class='review-price-cell' style='" + priceStyle(row.writeoff_amount) + "'>" + escapeHtml(formatMoney(row.writeoff_amount)) + "</td>"
+                + "<td><span class='review-pill'>" + escapeHtml(status) + "</span></td><td>" + escapeHtml(verdict) + "</td></tr>";
+        }).join("");
+        return "<div class='review-table-scroll'><table class='review-data-table'><thead><tr>"
+            + "<th>Заявка</th><th>Дата разделения</th><th>Сумма списания</th><th>Статус</th><th>Вердикт</th>"
+            + "</tr></thead><tbody>" + body + "</tbody></table></div>";
+    }
+
+    function renderKoRequests() {
+        const target = $("requestsTableWrap");
+        $("requestsPickerFilters").innerHTML = "";
+        if (state.ko.error) {
+            target.innerHTML = "<div class='empty-state'>" + escapeHtml(state.ko.error) + "</div>";
+            return;
+        }
+        if (state.ko.loadPromise && !state.ko.rows.length) {
+            target.innerHTML = mobileCurveLoaderHtml("Загружаем заявки КО…", "koLoaderFill");
+            return;
+        }
+        const active = state.ko.rows.filter((row) => !koIsDeferred(row));
+        const deferred = state.ko.rows.filter(koIsDeferred);
+        const deferredOpen = target.querySelector(".ko-deferred")?.open;
+        target.innerHTML = (active.length ? koRequestTable(active) : "<div class='empty-state'>Нет активных заявок КО.</div>")
+            + (deferred.length ? "<details class='ko-deferred'" + (deferredOpen ? " open" : "") + "><summary>Отложенные · "
+                + deferred.length + "</summary>" + koRequestTable(deferred) + "</details>" : "");
+        target.querySelectorAll("[data-ko-detail]").forEach((button) => {
+            button.addEventListener("click", () => void openKoDetail(button.dataset.koDetail));
+        });
+    }
+
+    function closeKoDetail() {
+        state.ko.detailId = "";
+        state.ko.detail = null;
+        setFlowModalOpen("koDetailModal", false);
+    }
+
+    async function openKoDetail(id) {
+        state.ko.detailId = id;
+        state.ko.detail = null;
+        const target = $("koDetailWrap");
+        target.innerHTML = "<div class='task-detail-head'><h3 id='koDetailTitle' class='task-detail-title'>Заявка КО</h3>"
+            + "<button type='button' class='btn btn-square' data-ko-close aria-label='Закрыть'>×</button></div>"
+            + "<div class='task-detail-body' role='status'>Загружаем заявку…</div>";
+        target.querySelector("[data-ko-close]").addEventListener("click", closeKoDetail);
+        setFlowModalOpen("koDetailModal", true);
+        try {
+            const { data, error } = await supabaseDb().rpc("wms_ko_review_detail", { p_id: id });
+            if (error || !data) throw error || new Error("Заявка не найдена.");
+            if (state.ko.detailId !== id) return;
+            state.ko.detail = data;
+            renderKoDetail();
+        } catch (error) {
+            if (state.ko.detailId === id) target.querySelector(".task-detail-body").textContent = error.message || "Не удалось открыть заявку.";
+        }
+    }
+
+    function koHttpUrl(value) {
+        try {
+            const url = new URL(value);
+            return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+        } catch {
+            return "";
+        }
+    }
+
+    function koHistoryHtml(row) {
+        const history = [{ label: "Заявка создана", at: row.created_at }, ...(row.history || [])];
+        if (row.reopen_after && !koIsDeferred(row)) {
+            history.push({ label: "Заявка переоткрыта автоматически", at: row.reopen_after });
+        }
+        return "<div class='task-chat-history'><strong>История заявки КО</strong><div class='task-chat-head'>"
+            + "<span>Дата</span><span>Сотрудник</span><span>Событие</span><span>Подробности</span></div><div class='task-history-feed'>"
+            + history.map((entry) => {
+                const link = koHttpUrl(entry.url);
+                const notes = [entry.shk ? "ШК " + entry.shk : "", entry.comment,
+                    entry.liable_employee_id ? "Виновный ID " + entry.liable_employee_id : "",
+                    entry.reopen_after ? "Переоткрытие " + formatRuDateTime(entry.reopen_after) : ""].filter(Boolean).map(escapeHtml);
+                if (link) notes.push("<a href='" + escapeHtml(link) + "' target='_blank' rel='noopener noreferrer'>"
+                    + (entry.liable_employee_id ? "Материалы" : "Запрос") + "</a>");
+                return "<div class='task-chat-row'><time class='task-chat-time'>" + escapeHtml(formatRuDateTime(entry.at)) + "</time>"
+                    + "<span class='task-chat-actor'>" + escapeHtml(entry.employee_id ? "ID " + entry.employee_id : "—") + "</span>"
+                    + "<span class='task-chat-verdict'>" + escapeHtml(entry.label) + "</span>"
+                    + "<span class='task-chat-comment'>" + (notes.join("<br>") || "—") + "</span></div>";
+            }).join("") + "</div></div>";
+    }
+
+    function koActionFormHtml(row) {
+        const status = koTaskStatus(row);
+        let fields = "";
+        let action = "";
+        let label;
+        if (status === "Требуется ШК") {
+            action = "set_shk";
+            label = "Сохранить ШК";
+            fields = "<label for='koShk'>ШК</label><input id='koShk' name='shk' inputmode='numeric' pattern='[0-9]{1,32}' maxlength='32' required>";
+        } else if (status === "Требуется перенос" && row.can_send_recount) {
+            action = "recount_sent";
+            label = "Отправлено на пересчет";
+        } else if (status === "Отложено") {
+            action = "reopen";
+            label = "Переоткрыть задачу";
+        } else if (status === "Не начато" || status === "Переоткрыто") {
+            action = "verdict";
+            label = "Сохранить вердикт";
+            fields = "<label for='koVerdict'>Вердикт</label><select id='koVerdict' name='verdict' required>"
+                + "<option value=''>Выберите вердикт</option><option value='reject'>Вина исполнителя</option>"
+                + "<option value='send_request'>Отправлен запрос</option><option value='request_transfer'>Требуется перенос</option>"
+                + "</select><div id='koVerdictFields' class='ko-verdict-fields' hidden></div>";
+        }
+        if (!action) return "";
+        return "<form class='task-form ko-task-form' data-ko-action='" + action + "'>" + fields
+            + "<button class='btn btn-rect' type='submit'>" + label + "</button><div class='review-status' role='status'></div></form>";
+    }
+
+    function renderKoVerdictFields(select) {
+        const target = $("koVerdictFields");
+        const verdict = select.value;
+        target.hidden = !verdict;
+        const transfer = verdict === "request_transfer";
+        const request = verdict === "send_request";
+        target.innerHTML = !verdict ? "" : (request || transfer
+            ? "<label for='koUrl'>" + (request ? "Ссылка на запрос" : "Ссылка на материалы") + "</label>"
+                + "<input id='koUrl' name='url' type='url' required>" : "")
+            + (transfer ? "<label for='koLiable'>ID виновного</label><input id='koLiable' name='liable_employee_id' inputmode='numeric' pattern='[0-9]{1,32}' maxlength='32' required>" : "")
+            + "<label for='koComment'>" + (verdict === "reject" ? "В чём ошибка исполнителя" : "Комментарий" + (request ? " (необязательно)" : ""))
+            + "</label><textarea id='koComment' name='comment'" + (request ? "" : " required") + "></textarea>";
+    }
+
+    function renderKoDetail() {
+        const row = state.ko.detail;
+        const target = $("koDetailWrap");
+        const status = koTaskStatus(row);
+        const requester = [row.requester_full_name, row.requester_employee_id && "ID " + row.requester_employee_id].filter(Boolean).join(" · ");
+        const info = taskInfoItem("Заявитель", requester) + taskInfoItem("ID исполнителя", row.executor_employee_id)
+            + taskInfoItem("Дата разделения", formatRuDate(row.separation_date)) + taskInfoItem("ШК", row.shk)
+            + (status === "Отложено" ? taskInfoItem("Переоткрытие", formatRuDateTime(row.reopen_after)) : "");
+        target.innerHTML = "<div class='task-detail-head'><div><div class='task-detail-created'>Создано " + escapeHtml(formatRuDateTime(row.created_at))
+            + "</div><div class='task-detail-title-row'><h3 id='koDetailTitle' class='task-detail-title'>"
+            + escapeHtml(row.shk ? "ШК " + row.shk : "Заявка КО") + "</h3><div class='task-detail-price' style='" + priceStyle(row.writeoff_amount) + "'>"
+            + escapeHtml(formatMoney(row.writeoff_amount)) + "</div></div><div class='review-table-subtitle'>КО · " + escapeHtml(status) + "</div></div>"
+            + "<button type='button' class='btn btn-square' data-ko-close aria-label='Закрыть'>×</button></div>"
+            + "<div class='task-detail-body'><div class='task-info-grid'>" + info + "</div><div class='task-chat-panel'>"
+            + koHistoryHtml(row) + koActionFormHtml(row) + "</div></div>";
+        target.querySelector("[data-ko-close]").addEventListener("click", closeKoDetail);
+        target.querySelectorAll("[data-copy-value]").forEach((field) => {
+            field.addEventListener("click", () => void copyText(field.dataset.copyValue));
+        });
+        $("koVerdict")?.addEventListener("change", (event) => renderKoVerdictFields(event.currentTarget));
+        target.querySelector("form")?.addEventListener("submit", (event) => {
+            event.preventDefault();
+            void submitKoAction(row, event.currentTarget);
+        });
+    }
+
+    async function submitKoAction(row, form) {
+        const button = form.querySelector("button[type='submit']");
+        if (button.disabled) return;
+        const fields = Object.fromEntries(new FormData(form));
+        const action = form.dataset.koAction === "verdict" ? fields.verdict : form.dataset.koAction;
+        const status = form.querySelector("[role='status']");
+        if (fields.url && !koHttpUrl(fields.url)) {
+            status.textContent = "Укажите ссылку, начинающуюся с http:// или https://.";
+            return;
+        }
+        button.disabled = true;
+        status.textContent = "Сохраняем…";
+        try {
+            const { data, error } = await supabaseDb().rpc("wms_ko_review_apply", {
+                p_id: row.id, p_expected_updated_at: row.updated_at, p_action: action, p_fields: fields,
+            });
+            if (error || !data) throw error || new Error("Не удалось сохранить заявку.");
+            if (state.ko.detail === row) {
+                state.ko.detail = data;
+                renderKoDetail();
+            }
+            await state.ko.loadPromise;
+            void loadKoRequests();
+        } catch (error) {
+            status.textContent = error.message || "Не удалось сохранить заявку.";
+        } finally {
+            button.disabled = false;
+        }
+    }
+
     function renderRequests() {
         if (!$("requestsSectionsGrid") || !$("requestsTableWrap")) return;
         if (state.review.loading) {
@@ -10272,13 +10516,15 @@
         const grouped = requestsGroupedRows();
         const incomingFlowCount = (grouped.get("Запросы входящего потока") || []).length;
         const secondLineCount = (grouped.get("2-я линия предсписка") || []).length;
-        $("reviewTabTasks").classList.toggle("has-alert", incomingFlowCount > 0 || secondLineCount > 0);
-        if (!state.requests.activeSection || !REQUEST_SECTIONS.concat(REQUEST_EXTRA_SECTIONS).includes(state.requests.activeSection)) {
-            state.requests.activeSection = REQUEST_SECTIONS.find((section) => (grouped.get(section) || []).length) || REQUEST_SECTIONS[0];
+        $("reviewTabTasks").classList.toggle("has-alert", incomingFlowCount > 0 || secondLineCount > 0 || (grouped.get(KO_SECTION) || []).length > 0);
+        const sections = REQUEST_SECTIONS.concat(KO_SECTION);
+        if (!sections.concat(REQUEST_EXTRA_SECTIONS).includes(state.requests.activeSection)) {
+            state.requests.activeSection = sections.find((section) => (grouped.get(section) || []).length) || sections[0];
         }
         setRequestsStatus(state.review.loaded ? "" : "Задачи еще не загружены.");
         renderRequestsSections(grouped);
         $("requestsTableWrap").classList.toggle("is-no-shk-zone", state.requests.activeSection === "Без ШК");
+        $("requestsPickerRow").classList.toggle("is-ko-zone", state.requests.activeSection === KO_SECTION);
         if (!state.requests.sectionExpanded) {
             $("requestsTableWrap").innerHTML = "";
             if ($("requestsPickerFilters")) $("requestsPickerFilters").innerHTML = "";
@@ -10287,6 +10533,8 @@
             // review-loaded gate below so a slow/failed task fetch never
             // blocks the (unrelated) rack/box zone view.
             renderNoShkZoneReviewPanel();
+        } else if (state.requests.activeSection === KO_SECTION) {
+            renderKoRequests();
         } else if (!state.review.loaded) {
             $("requestsTableWrap").innerHTML = "<div class='empty-state'>Загружаю задачи...</div>";
         } else {
@@ -10336,16 +10584,17 @@
         const expanded = state.requests.sectionExpanded;
         grid.classList.toggle("is-collapsed", expanded);
         if (wrap) wrap.classList.toggle("is-collapsed", expanded);
+        const sections = REQUEST_SECTIONS.concat(KO_SECTION);
         const orderedSections = expanded
-            ? REQUEST_SECTIONS.slice().sort((a, b) => {
+            ? sections.sort((a, b) => {
                 const aEmpty = !(grouped.get(a) || []).length;
                 const bEmpty = !(grouped.get(b) || []).length;
                 return aEmpty === bEmpty ? 0 : aEmpty ? 1 : -1;
             })
-            : REQUEST_SECTIONS;
+            : sections;
         const sectionsHtml = orderedSections.map((section) => {
             const rows = grouped.get(section) || [];
-            const total = rows.reduce((acc, row) => acc + reviewPrice(row), 0);
+            const total = rows.reduce((acc, row) => acc + (section === KO_SECTION ? Number(row.writeoff_amount) : reviewPrice(row)), 0);
             const active = section === state.requests.activeSection ? " active" : "";
             const empty = rows.length ? "" : " is-empty";
             const incomingAlert = section === "Запросы входящего потока" && rows.length ? " is-incoming-alert" : "";
@@ -10383,6 +10632,7 @@
                 }
                 const wasExpanded = state.requests.sectionExpanded;
                 state.requests.activeSection = clicked;
+                if (clicked === KO_SECTION) void loadKoRequests();
                 resetSectionFilters("requests");
                 if (wasExpanded) switchRequestsSection();
                 else expandRequestsSection();
@@ -10426,6 +10676,10 @@
 
     function renderRequestsTable(grouped) {
         const section = state.requests.activeSection || REQUEST_SECTIONS[0];
+        if (section === KO_SECTION) {
+            renderKoRequests();
+            return;
+        }
         const baseRows = grouped.get(section) || [];
         const filteredRows = applySectionFilters("requests", baseRows);
         const rows = sortedRequestRows(filteredRows);
@@ -25297,6 +25551,7 @@
         $("achievementsModal").addEventListener("click", (event) => { if (event.target === $("achievementsModal")) closeAchievementsModal(); });
         $("prespisokModal").addEventListener("click", (event) => { if (event.target === $("prespisokModal")) requestPrespisokClose(); });
         $("noShkReviewModal").addEventListener("click", (event) => { if (event.target === $("noShkReviewModal")) closeNoShkReviewModal(); });
+        $("koDetailModal").addEventListener("click", (event) => { if (event.target === $("koDetailModal")) closeKoDetail(); });
         $("shiftOpeningModal").addEventListener("click", (event) => { if (event.target === $("shiftOpeningModal")) closeShiftOpeningModal(); });
         $("flowTaskModal").addEventListener("click", (event) => { if (event.target === $("flowTaskModal")) closeFlowTaskCard(); });
         $("flowSkipModal").addEventListener("click", (event) => { if (event.target === $("flowSkipModal")) closeFlowSkipModal(); });
@@ -25315,6 +25570,10 @@
         $("prespisokJournalModal").addEventListener("click", (event) => { if (event.target === $("prespisokJournalModal")) closePrespisokJournalModal(); });
         document.addEventListener("keydown", (event) => {
             if (event.key !== "Escape") return;
+            if (state.ko.detailId) {
+                closeKoDetail();
+                return;
+            }
             if ($("specialInfoModal").classList.contains("active")) {
                 closeSpecialInfoModal();
                 return;
