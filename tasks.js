@@ -564,6 +564,12 @@
         CANCELLATION_AFTER_WRITEOFF_VERDICT,
     ];
     const KO_SECTION = "КО";
+    const KO_VERDICT_ACTIONS = {
+        "Вина исполнителя": "reject",
+        "Отправлен запрос": "send_request",
+        "Требуется перенос": "request_transfer",
+    };
+    const KO_VERDICT_TONES = { "Вина исполнителя": "red", "Требуется перенос": "yellow", "Отправлено на пересчет": "green" };
     // Стартовые привязки для миграции и старого клиента. Рабочий источник
     // после миграции — wms_violation_types.zones, который редактируется во
     // вкладке «Нарушения» Маршрутизатора.
@@ -2418,9 +2424,7 @@
         setFlowModalOpen("uploadWork", false);
         setFlowModalOpen("masterWork", false);
         setFlowModalOpen("backfillCalendarModal", false);
-        setFlowModalOpen("taskDetailModal", false);
-        closeKoDetail();
-        if (state.flow.embedded) setFlowEmbeddedMode(false);
+        closeTaskDetail();
         setFlowModalOpen("flowTaskModal", false);
         setFlowModalOpen("flowSkipModal", false);
         setFlowModalOpen("flowConflictModal", false);
@@ -3514,13 +3518,14 @@
     const HOME_TREND_GRAY_RAMP = ["#94a3b8", "#64748b", "#475569", "#1e293b"];
     const HOME_TREND_REOPEN_COLOR = "#94a3b8";
     const HOME_TREND_REOPEN_SERIES_KEY = "__reopens__";
-    // Эти три блока показываются в «Задачах», но не входят в обычные
+    // Эти блоки показываются в «Задачах», но не входят в обычные
     // участки Предразбора. Держим для них стабильные цвета: порядок по
     // остаткам меняется ежедневно и не должен менять смысл линии.
     const HOME_TREND_BLOCK_SERIES = [
         { zone: "Без ШК", color: "#7c3aed" },
         { zone: "Списания AWH", color: "#dc2626" },
         { zone: "Коробки на входе", color: "#0891b2" },
+        { zone: KO_SECTION, color: "#0f766e" },
     ];
     const HOME_TREND_BLOCK_ZONE_SET = new Set(HOME_TREND_BLOCK_SERIES.map((item) => item.zone));
     const HOME_TREND_SNAPSHOT_THROTTLE_MS = 10 * 60 * 1000;
@@ -3535,13 +3540,13 @@
         return match ? match[2] + "." + match[1] : isoDate;
     }
 
-    function homeTrendSnapshotRow(snapshotDate, zone, rows) {
+    function homeTrendSnapshotRow(snapshotDate, zone, rows, priceForRow = reviewPrice) {
         const sourceRows = Array.isArray(rows) ? rows : [];
         return {
             snapshot_date: snapshotDate,
             zone,
             active_count: sourceRows.length,
-            total_price: Math.round(sourceRows.reduce((sum, row) => sum + reviewPrice(row), 0) * 100) / 100,
+            total_price: Math.round(sourceRows.reduce((sum, row) => sum + priceForRow(row), 0) * 100) / 100,
             updated_at: new Date().toISOString(),
         };
     }
@@ -3576,6 +3581,18 @@
             .catch((error) => console.warn("no shk snapshot capture failed:", error));
     }
 
+    async function captureKoSnapshot(db, rows) {
+        const active = rows.filter((row) => !koIsDeferred(row));
+        const snapshot = homeTrendSnapshotRow(todayIsoInMoscow(), KO_SECTION, active, (row) => Number(row.writeoff_amount) || 0);
+        try {
+            const { error } = await db.from(WMS_ACTIVE_TASKS_SNAPSHOT_TABLE).upsert(snapshot, { onConflict: "snapshot_date,zone" });
+            if (error) throw error;
+            refreshHomeTrendAfterSnapshot();
+        } catch (error) {
+            console.warn("KO snapshot capture failed:", error);
+        }
+    }
+
     // Пишет снэпшот остатка активных задач по участкам на СЕГОДНЯ --
     // ровно то же reviewGroupedRows(), что и реально рисует Предразбор,
     // поэтому цифры в графике гарантированно совпадают с тем, что видит
@@ -3591,13 +3608,15 @@
         state.homeTrend.lastSnapshotCaptureAt = now;
         const todayIso = state.today;
         if (!todayIso) return;
-        const rows = Array.from(grouped.entries()).map(([zone, zoneRows]) => homeTrendSnapshotRow(todayIso, zone, zoneRows));
+        const rows = Array.from(grouped.entries())
+            .filter(([zone]) => zone !== KO_SECTION)
+            .map(([zone, zoneRows]) => homeTrendSnapshotRow(todayIso, zone, zoneRows));
         // AWH и входящие короба исключены из reviewGroupedRows(), поэтому
         // добавляем их тем же снэпшотом отдельными сериями. Нулевые остатки
         // тоже сохраняем: так линия честно опускается к нулю, а не обрывается.
         const requestGroups = requestsGroupedRows();
-        HOME_TREND_BLOCK_SERIES.filter((item) => item.zone !== "Без ШК").forEach((item) => {
-            rows.push(homeTrendSnapshotRow(todayIso, item.zone, requestGroups.get(item.zone) || []));
+        ["Списания AWH", "Коробки на входе"].forEach((zone) => {
+            rows.push(homeTrendSnapshotRow(todayIso, zone, requestGroups.get(zone) || []));
         });
         // «Без ШК» — физические короба, не wms_tasks. Если счётчик уже
         // загружен, включаем его сюда; иначе он допишется отдельным upsert
@@ -4342,6 +4361,7 @@
         void refreshPrespisokHomeState();
         void refreshPrespisokLeaderboard();
         if (!state.homeTrend.loaded && !state.homeTrend.loading) void loadHomeActiveTrend();
+        void loadKoRequests();
         if (!state.homeTrend.pulseLoaded && !state.homeTrend.pulseLoading) void loadHomeShiftPulseTrend();
         if (!state.homeTrend.pureLossesLoaded && !state.homeTrend.pureLossesLoading) void loadHomePureLossesTrend();
         if (!state.homeTrend.violationsLoaded && !state.homeTrend.violationsLoading) void loadHomeViolationsTrend();
@@ -9119,7 +9139,7 @@
             const section = requestSectionName(row);
             if (section && grouped.has(section)) grouped.get(section).push(row);
         });
-        grouped.set(KO_SECTION, state.ko.rows.filter((row) => !koIsDeferred(row)));
+        grouped.set(KO_SECTION, state.ko.rows.filter((row) => !koIsDeferred(row)).map(koRequestListRow));
         return grouped;
     }
 
@@ -9320,7 +9340,7 @@
     // no entry for it anyway, this just makes that explicit.
     function verdictPillHtml(verdict) {
         const value = normalizeText(verdict) || "Не выбран";
-        const tone = value === "Не выбран" ? "" : (VERDICT_TONE[value] || "");
+        const tone = VERDICT_TONE[value] || KO_VERDICT_TONES[value] || "";
         return "<span class='review-pill" + (tone ? " tone-" + tone : "") + "'>" + escapeHtml(value) + "</span>";
     }
 
@@ -9447,11 +9467,11 @@
         return "<div class='review-filter-calendar'>" + weekdays + cells.join("") + "</div>";
     }
 
-    function renderSectionFilters(mode, baseRows, filteredRows, entering) {
+    function renderSectionFilters(mode, baseRows, filteredRows, entering, visibleFields) {
         const options = filterOptionsForRows(baseRows);
         const filters = sectionFilterState(mode);
         const dateSummary = filters.date === FILTER_NONE ? "Ничего не выбрано" : filters.date ? formatRuDate(filters.date) : "Выбраны все";
-        const control = (key, title, summary, body) => "<div class='review-filter-block" + (filters.openKey === key ? " is-open" : "") + "'>"
+        const control = (key, title, summary, body) => visibleFields && !visibleFields.includes(key) ? "" : "<div class='review-filter-block" + (filters.openKey === key ? " is-open" : "") + "'>"
             + "<span class='review-filter-title'>" + escapeHtml(title) + "</span>"
             + "<button class='review-filter-trigger' type='button' data-review-filter-toggle='" + escapeHtml(key) + "'><span class='review-filter-summary'>" + escapeHtml(summary) + "</span><span class='review-filter-chevron'>⌄</span></button>"
             + "<div class='review-filter-popover'><p class='review-filter-menu-title'>" + escapeHtml(title) + "</p>" + body + "</div>"
@@ -10281,14 +10301,28 @@
         return row.reopen_after || row.reopened_at ? "Переоткрыто" : "Не начато";
     }
 
+    function koRequestListRow(row) {
+        return {
+            id: row.id,
+            title: row.shk ? "ШК " + row.shk : "Исполнитель ID " + row.executor_employee_id,
+            task_type: KO_SECTION,
+            task_status: koTaskStatus(row),
+            last_human_verdict: row.verdict,
+            source_price_sum: row.writeoff_amount,
+            upload_effective_date: row.separation_date,
+            reopen_after: row.reopen_after,
+        };
+    }
+
     function scheduleKoReopen() {
         clearTimeout(state.ko.reopenTimer);
         const next = state.ko.rows.reduce((at, row) => koIsDeferred(row) ? Math.min(at, Date.parse(row.reopen_after)) : at, Infinity);
         if (!Number.isFinite(next)) return;
         state.ko.reopenTimer = setTimeout(() => {
-            if (state.ko.detail?.reopen_after && !$("koVerdict") && !koIsDeferred(state.ko.detail)) renderKoDetail();
+            if (state.ko.detail?.reopen_after && !$("koComposeBar") && !koIsDeferred(state.ko.detail)) animateTaskDetailCardResize(renderKoDetail);
             if (state.view === "review" && state.review.activeTab === REVIEW_TAB_TASKS) renderRequests();
             scheduleKoReopen();
+            void loadKoRequests();
         }, Math.max(0, next - Date.now()));
     }
 
@@ -10300,9 +10334,11 @@
             try {
                 const { data, error } = await db.rpc("wms_ko_review_queue");
                 if (error) throw error;
-                state.ko.rows = data || [];
+                if (!Array.isArray(data)) throw new Error("Не удалось прочитать список заявок КО.");
+                state.ko.rows = data;
                 state.ko.error = "";
                 scheduleKoReopen();
+                await captureKoSnapshot(db, data);
             } catch (error) {
                 state.ko.error = error.message || "Не удалось загрузить заявки КО.";
             } finally {
@@ -10313,65 +10349,26 @@
         return state.ko.loadPromise;
     }
 
-    function koRequestTable(rows) {
-        const body = rows.map((row) => {
-            const status = koTaskStatus(row);
-            const verdict = status === "Отложено" ? "Отправлен запрос · до " + formatRuDateTime(row.reopen_after)
-                : status === "Переоткрыто" ? "—" : row.verdict || "—";
-            return "<tr><td><button type='button' class='review-sort-btn' data-ko-detail='" + escapeHtml(row.id) + "'>"
-                + escapeHtml(row.shk ? "ШК " + row.shk : "Исполнитель ID " + row.executor_employee_id) + "</button></td>"
-                + "<td>" + escapeHtml(formatRuDate(row.separation_date)) + "</td>"
-                + "<td class='review-price-cell' style='" + priceStyle(row.writeoff_amount) + "'>" + escapeHtml(formatMoney(row.writeoff_amount)) + "</td>"
-                + "<td><span class='review-pill'>" + escapeHtml(status) + "</span></td><td>" + escapeHtml(verdict) + "</td></tr>";
-        }).join("");
-        return "<div class='review-table-scroll'><table class='review-data-table'><thead><tr>"
-            + "<th>Заявка</th><th>Дата разделения</th><th>Сумма списания</th><th>Статус</th><th>Вердикт</th>"
-            + "</tr></thead><tbody>" + body + "</tbody></table></div>";
-    }
-
-    function renderKoRequests() {
-        const target = $("requestsTableWrap");
-        $("requestsPickerFilters").innerHTML = "";
-        if (state.ko.error) {
-            target.innerHTML = "<div class='empty-state'>" + escapeHtml(state.ko.error) + "</div>";
-            return;
-        }
-        if (state.ko.loadPromise && !state.ko.rows.length) {
-            target.innerHTML = mobileCurveLoaderHtml("Загружаем заявки КО…", "koLoaderFill");
-            return;
-        }
-        const active = state.ko.rows.filter((row) => !koIsDeferred(row));
-        const deferred = state.ko.rows.filter(koIsDeferred);
-        const deferredOpen = target.querySelector(".ko-deferred")?.open;
-        target.innerHTML = (active.length ? koRequestTable(active) : "<div class='empty-state'>Нет активных заявок КО.</div>")
-            + (deferred.length ? "<details class='ko-deferred'" + (deferredOpen ? " open" : "") + "><summary>Отложенные · "
-                + deferred.length + "</summary>" + koRequestTable(deferred) + "</details>" : "");
-        target.querySelectorAll("[data-ko-detail]").forEach((button) => {
-            button.addEventListener("click", () => void openKoDetail(button.dataset.koDetail));
-        });
-    }
-
-    function closeKoDetail() {
-        state.ko.detailId = "";
-        state.ko.detail = null;
-        setFlowModalOpen("koDetailModal", false);
-    }
-
     async function openKoDetail(id) {
+        closeTaskVerdictPicker();
+        if (state.flow.embedded) setFlowEmbeddedMode(false);
+        if (state.taskDetail.countdownTimer) clearInterval(state.taskDetail.countdownTimer);
+        state.taskDetail.countdownTimer = null;
+        state.taskDetail.rowId = "";
         state.ko.detailId = id;
         state.ko.detail = null;
-        const target = $("koDetailWrap");
-        target.innerHTML = "<div class='task-detail-head'><h3 id='koDetailTitle' class='task-detail-title'>Заявка КО</h3>"
+        const target = $("taskDetailWrap");
+        target.innerHTML = "<div class='task-detail-head'><h3 class='task-detail-title'>Заявка КО</h3>"
             + "<button type='button' class='btn btn-square' data-ko-close aria-label='Закрыть'>×</button></div>"
-            + "<div class='task-detail-body' role='status'>Загружаем заявку…</div>";
-        target.querySelector("[data-ko-close]").addEventListener("click", closeKoDetail);
-        setFlowModalOpen("koDetailModal", true);
+            + "<div class='task-detail-body'><div class='empty-state' role='status'>Загружаю карточку…</div></div>";
+        target.querySelector("[data-ko-close]").addEventListener("click", closeTaskDetail);
+        setFlowModalOpen("taskDetailModal", true);
         try {
             const { data, error } = await supabaseDb().rpc("wms_ko_review_detail", { p_id: id });
             if (error || !data) throw error || new Error("Заявка не найдена.");
             if (state.ko.detailId !== id) return;
             state.ko.detail = data;
-            renderKoDetail();
+            animateTaskDetailCardResize(renderKoDetail);
         } catch (error) {
             if (state.ko.detailId === id) target.querySelector(".task-detail-body").textContent = error.message || "Не удалось открыть заявку.";
         }
@@ -10392,100 +10389,131 @@
             history.push({ label: "Заявка переоткрыта автоматически", at: row.reopen_after });
         }
         return "<div class='task-chat-history'><strong>История заявки КО</strong><div class='task-chat-head'>"
-            + "<span>Дата</span><span>Сотрудник</span><span>Событие</span><span>Подробности</span></div><div class='task-history-feed'>"
-            + history.map((entry) => {
-                const link = koHttpUrl(entry.url);
-                const notes = [entry.shk ? "ШК " + entry.shk : "", entry.comment,
-                    entry.liable_employee_id ? "Виновный ID " + entry.liable_employee_id : "",
-                    entry.reopen_after ? "Переоткрытие " + formatRuDateTime(entry.reopen_after) : ""].filter(Boolean).map(escapeHtml);
-                if (link) notes.push("<a href='" + escapeHtml(link) + "' target='_blank' rel='noopener noreferrer'>"
-                    + (entry.liable_employee_id ? "Материалы" : "Запрос") + "</a>");
-                return "<div class='task-chat-row'><time class='task-chat-time'>" + escapeHtml(formatRuDateTime(entry.at)) + "</time>"
-                    + "<span class='task-chat-actor'>" + escapeHtml(entry.employee_id ? "ID " + entry.employee_id : "—") + "</span>"
-                    + "<span class='task-chat-verdict'>" + escapeHtml(entry.label) + "</span>"
-                    + "<span class='task-chat-comment'>" + (notes.join("<br>") || "—") + "</span></div>";
-            }).join("") + "</div></div>";
+            + "<div>Дата</div><div>Сотрудник</div><div>Событие</div><div>Комментарий</div></div><div class='task-history-feed'>"
+            + history.map((entry) => taskHistoryFeedItemHtml({
+                created_at: entry.at,
+                actor_employee_id: entry.employee_id,
+                payload: {
+                    verdict: entry.label,
+                    comment: [entry.shk && "ШК " + entry.shk, entry.comment,
+                        entry.liable_employee_id && "Виновный ID " + entry.liable_employee_id].filter(Boolean).join(" · "),
+                    reopen_after: entry.reopen_after,
+                    extra_value: koHttpUrl(entry.url),
+                },
+            })).join("") + "</div></div>";
     }
 
     function koActionFormHtml(row) {
         const status = koTaskStatus(row);
-        let fields = "";
-        let action = "";
-        let label;
+        const submit = (label) => "<button class='task-compose-send' type='submit' disabled title='" + label + "' aria-label='" + label + "'>✓</button>";
+        const message = "<div class='review-status' role='status'></div></form>";
         if (status === "Требуется ШК") {
-            action = "set_shk";
-            label = "Сохранить ШК";
-            fields = "<label for='koShk'>ШК</label><input id='koShk' name='shk' inputmode='numeric' pattern='[0-9]{1,32}' maxlength='32' required>";
-        } else if (status === "Требуется перенос" && row.can_send_recount) {
-            action = "recount_sent";
-            label = "Отправлено на пересчет";
-        } else if (status === "Отложено") {
-            action = "reopen";
-            label = "Переоткрыть задачу";
-        } else if (status === "Не начато" || status === "Переоткрыто") {
-            action = "verdict";
-            label = "Сохранить вердикт";
-            fields = "<label for='koVerdict'>Вердикт</label><select id='koVerdict' name='verdict' required>"
-                + "<option value=''>Выберите вердикт</option><option value='reject'>Вина исполнителя</option>"
-                + "<option value='send_request'>Отправлен запрос</option><option value='request_transfer'>Требуется перенос</option>"
-                + "</select><div id='koVerdictFields' class='ko-verdict-fields' hidden></div>";
+            return "<form class='task-form task-compose ko-task-form' data-ko-action='set_shk'><div class='task-compose-bar'>"
+                + "<input class='ko-shk-input' name='shk' inputmode='numeric' pattern='[0-9]{1,32}' maxlength='32' required placeholder='Введите ШК' aria-label='ШК'>"
+                + submit("Сохранить ШК") + "</div>" + message;
         }
-        if (!action) return "";
-        return "<form class='task-form ko-task-form' data-ko-action='" + action + "'>" + fields
-            + "<button class='btn btn-rect' type='submit'>" + label + "</button><div class='review-status' role='status'></div></form>";
+        if (status === "Требуется перенос" && row.can_send_recount) {
+            return "<form class='task-form ko-task-form' data-ko-action='recount_sent'>"
+                + "<button class='btn btn-rect' type='submit'>Отправлено на пересчет</button>" + message;
+        }
+        if (status === "Не начато" || status === "Переоткрыто") {
+            return "<form class='task-form task-compose ko-task-form' data-ko-action='verdict'>"
+                + "<div id='koComposeBar' class='task-compose-bar is-centered'><div class='task-compose-spacer'></div>"
+                + taskVerdictPickerHtml(["Не выбран", ...Object.keys(KO_VERDICT_ACTIONS)], "Не выбран", "Вердикт")
+                + "<div class='task-compose-spacer'></div>" + submit("Сохранить вердикт") + "</div>"
+                + "<div id='koVerdictFields' class='task-compose-row-collapse'><div class='task-compose-row-inner'></div></div>"
+                + message;
+        }
+        return "";
     }
 
     function renderKoVerdictFields(select) {
         const target = $("koVerdictFields");
-        const verdict = select.value;
-        target.hidden = !verdict;
-        const transfer = verdict === "request_transfer";
-        const request = verdict === "send_request";
-        target.innerHTML = !verdict ? "" : (request || transfer
-            ? "<label for='koUrl'>" + (request ? "Ссылка на запрос" : "Ссылка на материалы") + "</label>"
-                + "<input id='koUrl' name='url' type='url' required>" : "")
-            + (transfer ? "<label for='koLiable'>ID виновного</label><input id='koLiable' name='liable_employee_id' inputmode='numeric' pattern='[0-9]{1,32}' maxlength='32' required>" : "")
-            + "<label for='koComment'>" + (verdict === "reject" ? "В чём ошибка исполнителя" : "Комментарий" + (request ? " (необязательно)" : ""))
-            + "</label><textarea id='koComment' name='comment'" + (request ? "" : " required") + "></textarea>";
+        const action = KO_VERDICT_ACTIONS[select.value];
+        const transfer = action === "request_transfer";
+        const request = action === "send_request";
+        const bar = $("koComposeBar");
+        const tone = VERDICT_TONE[select.value] || KO_VERDICT_TONES[select.value];
+        bar.classList.toggle("is-centered", !action);
+        ["yellow", "red"].forEach((value) => bar.classList.toggle("tone-" + value, tone === value));
+        target.classList.toggle("is-expanded", Boolean(action));
+        target.firstElementChild.innerHTML = !action ? "" : "<div class='task-compose-extra'>" + (request || transfer
+            ? "<div class='task-compose-field'><label for='koUrl'>" + (request ? "Ссылка на запрос" : "Ссылка на материалы") + "</label>"
+                + "<input id='koUrl' name='url' type='url' required></div>" : "")
+            + (transfer ? "<div class='task-compose-field'><label for='koLiable'>ID виновного</label><input id='koLiable' name='liable_employee_id' inputmode='numeric' pattern='[0-9]{1,32}' maxlength='32' required></div>" : "")
+            + "</div><textarea class='task-compose-input' rows='1' id='koComment' name='comment'" + (request ? "" : " required")
+            + " aria-label='Комментарий' placeholder='" + (action === "reject" ? "В чём ошибка исполнителя" : request ? "Комментарий (необязательно)" : "Комментарий") + "'></textarea>";
+        autoGrowTextarea($("koComment"));
+        updateKoActionForm(select.closest("form"));
+    }
+
+    function updateKoActionForm(form) {
+        const button = form.querySelector(".task-compose-send");
+        if (!button || button.dataset.saving) return;
+        const verdict = $("taskVerdictInput")?.value;
+        const comment = form.elements.namedItem("comment");
+        const url = form.elements.namedItem("url");
+        const ready = form.checkValidity() && (form.dataset.koAction !== "verdict" || Boolean(KO_VERDICT_ACTIONS[verdict]))
+            && (!comment?.required || Boolean(comment.value.trim())) && (!url || Boolean(koHttpUrl(url.value)));
+        const wasVisible = button.classList.contains("is-visible");
+        button.disabled = !ready;
+        button.classList.toggle("is-visible", ready);
+        if (ready !== wasVisible) button.classList.toggle("is-pop", ready);
     }
 
     function renderKoDetail() {
         const row = state.ko.detail;
-        const target = $("koDetailWrap");
+        const target = $("taskDetailWrap");
+        closeTaskVerdictPicker();
         const status = koTaskStatus(row);
         const requester = [row.requester_full_name, row.requester_employee_id && "ID " + row.requester_employee_id].filter(Boolean).join(" · ");
         const info = taskInfoItem("Заявитель", requester) + taskInfoItem("ID исполнителя", row.executor_employee_id)
             + taskInfoItem("Дата разделения", formatRuDate(row.separation_date)) + taskInfoItem("ШК", row.shk)
             + (status === "Отложено" ? taskInfoItem("Переоткрытие", formatRuDateTime(row.reopen_after)) : "");
+        const reopen = status === "Отложено"
+            ? "<button type='button' class='btn btn-square' data-ko-reopen title='Переоткрыть задачу' aria-label='Переоткрыть задачу'>↻</button>" : "";
         target.innerHTML = "<div class='task-detail-head'><div><div class='task-detail-created'>Создано " + escapeHtml(formatRuDateTime(row.created_at))
-            + "</div><div class='task-detail-title-row'><h3 id='koDetailTitle' class='task-detail-title'>"
+            + "</div><div class='task-detail-title-row'><h3 class='task-detail-title'>"
             + escapeHtml(row.shk ? "ШК " + row.shk : "Заявка КО") + "</h3><div class='task-detail-price' style='" + priceStyle(row.writeoff_amount) + "'>"
             + escapeHtml(formatMoney(row.writeoff_amount)) + "</div></div><div class='review-table-subtitle'>КО · " + escapeHtml(status) + "</div></div>"
-            + "<button type='button' class='btn btn-square' data-ko-close aria-label='Закрыть'>×</button></div>"
+            + "<div class='task-detail-actions'>" + reopen + "<button type='button' class='btn btn-square' data-ko-close aria-label='Закрыть'>×</button></div></div>"
             + "<div class='task-detail-body'><div class='task-info-grid'>" + info + "</div><div class='task-chat-panel'>"
             + koHistoryHtml(row) + koActionFormHtml(row) + "</div></div>";
-        target.querySelector("[data-ko-close]").addEventListener("click", closeKoDetail);
-        target.querySelectorAll("[data-copy-value]").forEach((field) => {
-            field.addEventListener("click", () => void copyText(field.dataset.copyValue));
+        target.querySelector("[data-ko-close]").addEventListener("click", closeTaskDetail);
+        target.querySelector("[data-ko-reopen]")?.addEventListener("click", () => {
+            $("reopenConfirmStatus").textContent = "";
+            setFlowModalOpen("reopenConfirmModal", true);
         });
-        $("koVerdict")?.addEventListener("change", (event) => renderKoVerdictFields(event.currentTarget));
-        target.querySelector("form")?.addEventListener("submit", (event) => {
+        target.querySelectorAll("[data-copy-value]").forEach((field) => {
+            field.addEventListener("click", async () => {
+                const copied = await copyText(field.dataset.copyValue);
+                toast(copied ? "Скопировано." : "Браузер заблокировал копирование.", copied ? "success" : "error");
+            });
+        });
+        wireTaskVerdictPicker();
+        $("taskVerdictInput")?.addEventListener("change", (event) => renderKoVerdictFields(event.currentTarget));
+        const form = target.querySelector("form");
+        if (!form) return;
+        form.addEventListener("input", (event) => {
+            if (event.target.id === "koComment") autoGrowTextarea(event.target);
+            updateKoActionForm(form);
+        });
+        form.addEventListener("submit", (event) => {
             event.preventDefault();
-            void submitKoAction(row, event.currentTarget);
+            const action = form.dataset.koAction === "verdict" ? KO_VERDICT_ACTIONS[$("taskVerdictInput").value] : form.dataset.koAction;
+            if (action) void applyKoAction(row, action, Object.fromEntries(new FormData(form)),
+                form.querySelector("button[type='submit']"), form.querySelector("[role='status']"));
         });
     }
 
-    async function submitKoAction(row, form) {
-        const button = form.querySelector("button[type='submit']");
-        if (button.disabled) return;
-        const fields = Object.fromEntries(new FormData(form));
-        const action = form.dataset.koAction === "verdict" ? fields.verdict : form.dataset.koAction;
-        const status = form.querySelector("[role='status']");
+    async function applyKoAction(row, action, fields, button, status) {
+        if (button.disabled) return false;
         if (fields.url && !koHttpUrl(fields.url)) {
             status.textContent = "Укажите ссылку, начинающуюся с http:// или https://.";
-            return;
+            return false;
         }
         button.disabled = true;
+        button.dataset.saving = "true";
         status.textContent = "Сохраняем…";
         try {
             const { data, error } = await supabaseDb().rpc("wms_ko_review_apply", {
@@ -10494,14 +10522,21 @@
             if (error || !data) throw error || new Error("Не удалось сохранить заявку.");
             if (state.ko.detail === row) {
                 state.ko.detail = data;
-                renderKoDetail();
+                animateTaskDetailCardResize(renderKoDetail);
+                const tone = KO_VERDICT_TONES[data.verdict] || VERDICT_TONE[data.verdict];
+                if (action === "recount_sent") void playTaskCompletionCelebration("green");
+                else if (tone) void playTaskCompletionCelebration(tone);
             }
             await state.ko.loadPromise;
             void loadKoRequests();
+            return true;
         } catch (error) {
             status.textContent = error.message || "Не удалось сохранить заявку.";
+            return false;
         } finally {
             button.disabled = false;
+            delete button.dataset.saving;
+            if (button.form?.isConnected) updateKoActionForm(button.form);
         }
     }
 
@@ -10524,7 +10559,6 @@
         setRequestsStatus(state.review.loaded ? "" : "Задачи еще не загружены.");
         renderRequestsSections(grouped);
         $("requestsTableWrap").classList.toggle("is-no-shk-zone", state.requests.activeSection === "Без ШК");
-        $("requestsPickerRow").classList.toggle("is-ko-zone", state.requests.activeSection === KO_SECTION);
         if (!state.requests.sectionExpanded) {
             $("requestsTableWrap").innerHTML = "";
             if ($("requestsPickerFilters")) $("requestsPickerFilters").innerHTML = "";
@@ -10533,9 +10567,7 @@
             // review-loaded gate below so a slow/failed task fetch never
             // blocks the (unrelated) rack/box zone view.
             renderNoShkZoneReviewPanel();
-        } else if (state.requests.activeSection === KO_SECTION) {
-            renderKoRequests();
-        } else if (!state.review.loaded) {
+        } else if (state.requests.activeSection !== KO_SECTION && !state.review.loaded) {
             $("requestsTableWrap").innerHTML = "<div class='empty-state'>Загружаю задачи...</div>";
         } else {
             renderRequestsTable(grouped);
@@ -10594,7 +10626,7 @@
             : sections;
         const sectionsHtml = orderedSections.map((section) => {
             const rows = grouped.get(section) || [];
-            const total = rows.reduce((acc, row) => acc + (section === KO_SECTION ? Number(row.writeoff_amount) : reviewPrice(row)), 0);
+            const total = rows.reduce((acc, row) => acc + reviewPrice(row), 0);
             const active = section === state.requests.activeSection ? " active" : "";
             const empty = rows.length ? "" : " is-empty";
             const incomingAlert = section === "Запросы входящего потока" && rows.length ? " is-incoming-alert" : "";
@@ -10676,47 +10708,62 @@
 
     function renderRequestsTable(grouped) {
         const section = state.requests.activeSection || REQUEST_SECTIONS[0];
-        if (section === KO_SECTION) {
-            renderKoRequests();
-            return;
-        }
-        const baseRows = grouped.get(section) || [];
-        const filteredRows = applySectionFilters("requests", baseRows);
-        const rows = sortedRequestRows(filteredRows);
+        const isKo = section === KO_SECTION;
         const target = $("requestsTableWrap");
         const filtersTarget = $("requestsPickerFilters");
         if (!target) return;
-        if (!state.review.loaded) {
+        if (isKo && state.ko.error) {
+            target.innerHTML = "<div class='empty-state'>" + escapeHtml(state.ko.error) + "</div>";
+            if (filtersTarget) filtersTarget.innerHTML = "";
+            return;
+        }
+        if (isKo && state.ko.loadPromise && !state.ko.rows.length) {
+            target.innerHTML = mobileCurveLoaderHtml("Загружаем заявки КО…", "koLoaderFill");
+            if (filtersTarget) filtersTarget.innerHTML = "";
+            return;
+        }
+        if (!isKo && !state.review.loaded) {
             target.innerHTML = "<div class='empty-state'>Подождите загрузку задач из Supabase.</div>";
             if (filtersTarget) filtersTarget.innerHTML = "";
             return;
         }
+        const activeRows = grouped.get(section) || [];
+        const baseRows = isKo ? activeRows.concat(state.ko.rows.filter(koIsDeferred).map(koRequestListRow)) : activeRows;
         if (!baseRows.length) {
-            target.innerHTML = "<div class='empty-state'>Пусто. Непривычно, но приятно.</div>";
+            target.innerHTML = "<div class='empty-state'>" + (isKo ? "Нет активных заявок КО." : "Пусто. Непривычно, но приятно.") + "</div>";
             if (filtersTarget) filtersTarget.innerHTML = "";
             return;
         }
-        const body = rows.map((row) => {
-            const status = displayTaskStatus(row);
-            return "<tr class='review-click-row' data-task-detail='" + escapeHtml(row.id) + "'>"
-                + "<td class='review-wrap-cell'><div class='review-task-title'>" + escapeHtml(displayTaskTitle(row)) + "</div><div class='review-task-sub'>" + escapeHtml(row.task_type || "-") + "</div></td>"
-                + "<td class='review-price-cell' style='" + priceStyle(reviewPrice(row)) + "'>" + escapeHtml(formatMoney(reviewPrice(row))) + "</td>"
-                + "<td><span class='review-pill'>" + escapeHtml(status) + "</span></td>"
-                + "<td>" + verdictPillHtml(taskVerdictFilterValue(row)) + "</td>"
-                + "</tr>";
-        }).join("");
+        const rows = sortedRequestRows(applySectionFilters("requests", baseRows));
         const previousSort = state.review.sort;
         state.review.sort = state.requests.sort || { key: "price", dir: "desc" };
-        target.innerHTML = rows.length ? "<div class='review-table-scroll'><table class='review-data-table'><thead><tr>"
+        const tableHtml = (items) => "<div class='review-table-scroll'><table class='review-data-table'><thead><tr>"
             + reviewSortHead("title", "Задача")
             + reviewSortHead("price", "Стоимость")
             + reviewSortHead("status", "Статус")
             + reviewSortHead("verdict", "Последний вердикт")
-            + "</tr></thead><tbody>" + body + "</tbody></table></div>" : "<div class='empty-state'>По выбранным фильтрам задач нет.</div>";
+            + "</tr></thead><tbody>" + items.map((row) => {
+                const status = displayTaskStatus(row);
+                const subtitle = isKo ? KO_SECTION + " · Разделение " + formatRuDate(row.upload_effective_date) : row.task_type || "-";
+                const reopen = isKo && koIsDeferred(row) ? "<div class='review-task-sub'>До " + escapeHtml(formatRuDateTime(row.reopen_after)) + "</div>" : "";
+                return "<tr class='review-click-row' data-task-detail='" + escapeHtml(row.id) + "'>"
+                    + "<td class='review-wrap-cell'><div class='review-task-title'>" + escapeHtml(displayTaskTitle(row)) + "</div><div class='review-task-sub'>" + escapeHtml(subtitle) + "</div></td>"
+                    + "<td class='review-price-cell' style='" + priceStyle(reviewPrice(row)) + "'>" + escapeHtml(formatMoney(reviewPrice(row))) + "</td>"
+                    + "<td><span class='review-pill'>" + escapeHtml(status) + "</span>" + reopen + "</td>"
+                    + "<td>" + verdictPillHtml(taskVerdictFilterValue(row)) + "</td></tr>";
+            }).join("") + "</tbody></table></div>";
+        const current = isKo ? rows.filter((row) => !koIsDeferred(row)) : rows;
+        const deferred = isKo ? rows.filter(koIsDeferred) : [];
+        const deferredOpen = target.querySelector(".ko-deferred")?.open;
+        target.innerHTML = (current.length ? tableHtml(current) : "<div class='empty-state'>"
+            + (deferred.length ? "Нет активных заявок КО." : "По выбранным фильтрам задач нет.") + "</div>")
+            + (deferred.length ? "<details class='ko-deferred'" + (deferredOpen ? " open" : "") + "><summary>Отложенные · "
+                + deferred.length + "</summary>" + tableHtml(deferred) + "</details>" : "");
         state.review.sort = previousSort;
         if (filtersTarget) {
             if (state.requests.filtersOpen) {
-                filtersTarget.innerHTML = renderSectionFilters("requests", baseRows, rows, state.requests.filtersJustOpened);
+                filtersTarget.innerHTML = renderSectionFilters("requests", baseRows, rows, state.requests.filtersJustOpened,
+                    isKo ? ["date", "taskStatuses", "verdicts"] : undefined);
                 state.requests.filtersJustOpened = false;
                 bindSectionFilterEvents(filtersTarget, "requests", () => renderRequestsTable(requestsGroupedRows()));
             } else {
@@ -10739,7 +10786,7 @@
             });
         });
         target.querySelectorAll("[data-task-detail]").forEach((row) => {
-            row.addEventListener("click", () => openTaskDetail(row.dataset.taskDetail, "review"));
+            row.addEventListener("click", () => isKo ? openKoDetail(row.dataset.taskDetail) : openTaskDetail(row.dataset.taskDetail, "review"));
         });
     }
 
@@ -11046,6 +11093,7 @@
     }
 
     async function openTaskDetail(id, source) {
+        if (state.ko.detailId) closeTaskDetail();
         const composite = parseCompositeTaskItemId(id);
         if (composite) return openPureLossesItemDetail(composite.taskId, composite.shk, id);
         let row = findTaskRow(id);
@@ -11093,6 +11141,8 @@
     }
 
     function closeTaskDetail() {
+        state.ko.detailId = "";
+        state.ko.detail = null;
         closeTaskVerdictPicker();
         if (state.taskDetail && state.taskDetail.countdownTimer) {
             clearInterval(state.taskDetail.countdownTimer);
@@ -12726,7 +12776,7 @@
         const isClickableLink = /^https?:\/\//i.test(attachedLink);
         if (attachedLink) commentParts.push(attachedLink);
         const noShkSubmission = isNoShkFound && payload.submission && typeof payload.submission === "object" ? payload.submission : null;
-        const historyTone = isSystem ? "" : (VERDICT_TONE[payload.verdict] || "yellow");
+        const historyTone = isSystem ? "" : (VERDICT_TONE[payload.verdict] || KO_VERDICT_TONES[payload.verdict] || "yellow");
         const rowClass = "task-chat-row"
             + (isForecast ? " task-chat-row-forecast" : "")
             + (historyTone ? " task-chat-row-" + historyTone : "")
@@ -13172,11 +13222,7 @@
         if (savedReview.extra_label || savedReview.extra_value) readOnlyReviewLines.push((savedReview.extra_label || "Доп. поле") + ": " + (savedReview.extra_value || "-"));
         if (savedReview.completed_by_name || savedReview.completed_by_id) readOnlyReviewLines.push("Кто поставил вердикт: " + [savedReview.completed_by_name, savedReview.completed_by_id].filter(Boolean).join(" / "));
         const verdictTriggerLabel = formVerdict === "Не выбран" ? (incomingFlow ? "Вложение" : "Вердикт") : formVerdict;
-        const verdictPickerHtml = "<div class='task-verdict-picker' id='taskVerdictPicker'>"
-            + "<button type='button' id='taskVerdictTrigger' class='task-verdict-trigger' aria-label='" + (incomingFlow ? "Вложение" : "Вердикт") + "'><span id='taskVerdictTriggerLabel' class='task-verdict-trigger-label'>" + escapeHtml(verdictTriggerLabel) + "</span><span class='task-verdict-chevron' aria-hidden='true'>▾</span></button>"
-            + "<select id='taskVerdictInput' class='task-verdict-native-select' aria-hidden='true' tabindex='-1'>" + verdictOptions.map((option) => "<option value='" + escapeHtml(option) + "' " + (option === formVerdict ? "selected" : "") + ">" + escapeHtml(option) + "</option>").join("") + "</select>"
-            + "<div id='taskVerdictPopup' class='task-verdict-popup'>" + taskVerdictOptionsHtml(verdictOptions, formVerdict) + "</div>"
-            + "</div>";
+        const verdictPickerHtml = taskVerdictPickerHtml(verdictOptions, formVerdict, verdictTriggerLabel, incomingFlow ? "Вложение" : "Вердикт");
         // Regular (non-incoming-flow) read-only tasks show nothing here --
         // the verdict/comment/who-completed-it is already in the history
         // feed above, and duplicating it in a second box read the same
@@ -13313,6 +13359,15 @@
             }
         });
         autoGrowTextarea($("taskCommentInput"));
+        wireTaskVerdictPicker();
+        $("completeTaskBtn").addEventListener("click", () => {
+            if (shouldConfirmExpensiveWriteoff(row)) { openExpensiveWriteoffConfirm(row.id); return; }
+            void completeTaskFromDetail(row.id);
+        });
+        updateTaskDetailForm();
+    }
+
+    function wireTaskVerdictPicker() {
         const verdictTrigger = $("taskVerdictTrigger");
         if (verdictTrigger) verdictTrigger.addEventListener("click", () => {
             const picker = $("taskVerdictPicker");
@@ -13325,11 +13380,6 @@
         });
         document.removeEventListener("click", taskVerdictOutsideClick);
         document.addEventListener("click", taskVerdictOutsideClick);
-        $("completeTaskBtn").addEventListener("click", () => {
-            if (shouldConfirmExpensiveWriteoff(row)) { openExpensiveWriteoffConfirm(row.id); return; }
-            void completeTaskFromDetail(row.id);
-        });
-        updateTaskDetailForm();
     }
 
     function autoGrowTextarea(el) {
@@ -13340,6 +13390,17 @@
 
     function taskVerdictOptionsHtml(options, selected) {
         return (options || []).map((option) => "<button type='button' class='task-verdict-option" + (option === selected ? " is-selected" : "") + "' data-value='" + escapeHtml(option) + "'>" + escapeHtml(option) + "</button>").join("");
+    }
+
+    function taskVerdictPickerHtml(options, selected, label, ariaLabel = "Вердикт") {
+        return "<div class='task-verdict-picker' id='taskVerdictPicker'>"
+            + "<button type='button' id='taskVerdictTrigger' class='task-verdict-trigger' aria-label='" + escapeHtml(ariaLabel)
+            + "'><span id='taskVerdictTriggerLabel' class='task-verdict-trigger-label'>" + escapeHtml(label)
+            + "</span><span class='task-verdict-chevron' aria-hidden='true'>▾</span></button>"
+            + "<select id='taskVerdictInput' class='task-verdict-native-select' aria-hidden='true' tabindex='-1'>"
+            + options.map((option) => "<option value='" + escapeHtml(option) + "' " + (option === selected ? "selected" : "")
+                + ">" + escapeHtml(option) + "</option>").join("") + "</select>"
+            + "<div id='taskVerdictPopup' class='task-verdict-popup'>" + taskVerdictOptionsHtml(options, selected) + "</div></div>";
     }
 
     // Попап раскрывается вверх от кнопки внизу истории -- внутри
@@ -14880,6 +14941,10 @@
     }
 
     async function reopenTaskFromConfirm() {
+        if (state.ko.detail) {
+            if (await applyKoAction(state.ko.detail, "reopen", {}, $("confirmReopenTask"), $("reopenConfirmStatus"))) closeReopenConfirm();
+            return;
+        }
         const id = state.taskDetail.reopenRowId;
         const db = supabaseDb();
         const row = findTaskRow(id);
@@ -25551,7 +25616,6 @@
         $("achievementsModal").addEventListener("click", (event) => { if (event.target === $("achievementsModal")) closeAchievementsModal(); });
         $("prespisokModal").addEventListener("click", (event) => { if (event.target === $("prespisokModal")) requestPrespisokClose(); });
         $("noShkReviewModal").addEventListener("click", (event) => { if (event.target === $("noShkReviewModal")) closeNoShkReviewModal(); });
-        $("koDetailModal").addEventListener("click", (event) => { if (event.target === $("koDetailModal")) closeKoDetail(); });
         $("shiftOpeningModal").addEventListener("click", (event) => { if (event.target === $("shiftOpeningModal")) closeShiftOpeningModal(); });
         $("flowTaskModal").addEventListener("click", (event) => { if (event.target === $("flowTaskModal")) closeFlowTaskCard(); });
         $("flowSkipModal").addEventListener("click", (event) => { if (event.target === $("flowSkipModal")) closeFlowSkipModal(); });
@@ -25571,7 +25635,9 @@
         document.addEventListener("keydown", (event) => {
             if (event.key !== "Escape") return;
             if (state.ko.detailId) {
-                closeKoDetail();
+                if ($("reopenConfirmModal").classList.contains("active")) closeReopenConfirm();
+                else if ($("taskVerdictPicker")?.classList.contains("is-open")) closeTaskVerdictPicker();
+                else closeTaskDetail();
                 return;
             }
             if ($("specialInfoModal").classList.contains("active")) {
@@ -25640,6 +25706,7 @@
         state.today = current;
         state.calendarRange = null;
         renderCalendar();
+        void loadKoRequests();
     }
 
     function init() {
@@ -25660,6 +25727,7 @@
         // откуда-то ещё. Без этого график не показывался, пока не зайти в
         // Разбор и не вернуться.
         void loadHomeActiveTrend();
+        void loadKoRequests();
         void loadHomeShiftPulseTrend();
         void loadHomePureLossesTrend();
         void loadHomeViolationsTrend();
