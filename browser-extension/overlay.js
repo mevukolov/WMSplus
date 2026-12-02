@@ -53,7 +53,8 @@ globalThis.wmsPlusShowSearchOverlay = function (url, onFrameLoad, options = {}) 
     close.textContent = "×";
     close.setAttribute("aria-label", "Закрыть панель WMS+");
     const dismiss = () => {
-        host.remove();
+        if (options.keepAlive) host.hidden = true;
+        else host.remove();
         options.onDismiss?.();
     };
     close.addEventListener("click", dismiss);
@@ -76,5 +77,5 @@ globalThis.wmsPlusShowSearchOverlay = function (url, onFrameLoad, options = {}) 
         close.focus({ preventScroll: true });
     };
     if (!host.hidden) show();
-    return { frame, show, close: () => host.remove() };
+    return { frame, show, hide: () => { host.hidden = true; }, close: () => host.remove() };
 };

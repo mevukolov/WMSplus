@@ -77,6 +77,7 @@
 
     function onHistoryPage() {
         return /^\/goods\/status\/history\/?$/.test(location.pathname)
+            && document.body.hasAttribute("data-wmsplus-signed-in")
             && !document.querySelector("mat-sidenav-content[data-wmsplus-workspace-active]");
     }
 
@@ -458,7 +459,7 @@
         const observer = new MutationObserver(scheduleReconcile);
         observer.observe(document.body, {
             childList: true, subtree: true, characterData: true, attributes: true,
-            attributeFilter: ["class", "style", "hidden"],
+            attributeFilter: ["class", "style", "hidden", "data-wmsplus-signed-in"],
         });
         window.addEventListener("resize", scheduleReconcile);
         window.addEventListener("popstate", scheduleReconcile);

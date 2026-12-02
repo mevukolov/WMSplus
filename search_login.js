@@ -16,6 +16,7 @@
     const historyRequestId = fragment.get("wmsHistory") || "";
     const embeddedHistory = window.parent !== window && /^[0-9a-f-]{36}$/i.test(historyRequestId);
     const oppWorkspace = fragment.get("wmsPage") === "opp-workspace";
+    const corporateProfile = window.parent !== window && fragment.get("wmsPage") === "corporate-profile";
     const embeddedOpp = window.parent !== window && fragment.get("wmsPage") === "opp";
     const special = fragment.get("wmsSpecial");
     const searchPage = oppWorkspace ? "tasks-wms.html?headerMenu=1" : embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + (/^[0-9]{6,32}$/.test(linkedShk)
@@ -38,9 +39,25 @@
     }
 
     document.addEventListener("DOMContentLoaded", () => {
+        const corporateOrigin = "https://wms.wbwh.tech";
+        const report = (type, fields = {}) => window.parent.postMessage({ type, ...fields }, corporateOrigin);
+        let sessionCheck = 0;
+        async function reportSession() {
+            const check = ++sessionCheck;
+            const result = (fields) => { if (check === sessionCheck) report("wmsplus-profile-session", fields); };
+            const { data: session } = await supabaseClient.auth.getSession();
+            if (!session?.session) { result(); return; }
+            const { data: identity, error } = await supabaseClient.auth.getUser();
+            if (error || !identity?.user) { result(); return; }
+            const { data } = await supabaseClient.from("users").select("id,accesses")
+                .eq("auth_uid", identity.user.id).maybeSingle();
+            const roles = Array.isArray(data?.accesses) ? data.accesses : String(data?.accesses || "").split(",").map((role) => role.trim());
+            result({ signedIn: Boolean(data), canUseTasks: roles.includes("opp_tasks") });
+        }
+
         if (oppWorkspace || embeddedOpp) document.querySelector(".search-login-title").textContent = "Задачи ОПП";
         // Already have a live session? Skip straight past the form.
-        if (localStorage.getItem("user") && supabaseClient) {
+        if (!corporateProfile && localStorage.getItem("user") && supabaseClient) {
             supabaseClient.auth.getSession().then(({ data }) => {
                 if (data && data.session) window.location.replace(searchPage);
             });
@@ -51,6 +68,38 @@
         const btn = $("loginBtn");
         const errorEl = $("loginError");
         if (!idInput || !passInput || !btn || !errorEl || !supabaseClient) return;
+        if (corporateProfile) {
+            document.querySelector(".search-login-title").textContent = "Авторизация WMS+";
+            let connected = false;
+            function refresh() {
+                if (!connected) return;
+                void reportSession().catch(() => report("wmsplus-profile-session"));
+            }
+            window.addEventListener("message", async (event) => {
+                if (event.origin !== corporateOrigin || event.source !== window.parent) return;
+                const message = event.data;
+                if (message?.type === "wmsplus-profile-connect") { connected = true; refresh(); }
+                if (message?.type === "wmsplus-profile-fill") {
+                    if (typeof message.id !== "string" || !/^\d{1,20}$/.test(message.id)) return;
+                    idInput.value = message.id;
+                    idInput.readOnly = true;
+                    passInput.focus();
+                }
+                if (message?.type === "wmsplus-profile-logout") {
+                    sessionCheck++;
+                    try {
+                        const { error } = await supabaseClient.auth.signOut({ scope: "local" });
+                        if (error) throw error;
+                        localStorage.removeItem("user");
+                        localStorage.removeItem("user_cache");
+                        report("wmsplus-profile-logout-result", { ok: true });
+                    } catch {
+                        report("wmsplus-profile-logout-result", { ok: false });
+                    }
+                }
+            });
+            supabaseClient.auth.onAuthStateChange(() => setTimeout(refresh, 0));
+        }
 
         async function doLogin() {
             const id = idInput.value.trim();
@@ -87,7 +136,10 @@
                     accesses: Array.isArray(data.accesses) ? data.accesses : (data.accesses ? [data.accesses] : []),
                 };
                 localStorage.setItem("user", JSON.stringify(userObj));
-                window.location.replace(searchPage);
+                if (corporateProfile) {
+                    passInput.value = "";
+                    await reportSession();
+                } else window.location.replace(searchPage);
             } catch (e) {
                 console.error("Login exception", e);
                 errorEl.textContent = "Ошибка сервера, попробуйте позже";

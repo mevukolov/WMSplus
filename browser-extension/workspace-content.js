@@ -5,6 +5,105 @@
     let activeWorkspace;
     let menu;
     let pendingFrame = 0;
+    let signedIn = false;
+    let reportedAccess;
+    let canUseTasks = false;
+    let signingOut = false;
+    let logoutTimer;
+    let nativeLogout;
+    let headerMount;
+    let pendingProfileId;
+    const auth = globalThis.wmsPlusShowSearchOverlay(
+        workspaceOrigin + "/WMSplus/search_login.html?workspace=profile#wmsPage=corporate-profile",
+        () => {
+            sendAuth("wmsplus-profile-connect");
+            if (pendingProfileId) sendAuth("wmsplus-profile-fill", { id: pendingProfileId });
+        },
+        { id: "wmsplus-profile-login", hidden: true, keepAlive: true }
+    );
+
+    function sendAuth(type, data = {}) {
+        auth.frame.contentWindow?.postMessage({ type, ...data }, workspaceOrigin);
+    }
+
+    function getNativeExit() {
+        const exit = document.querySelector("app-top-menu > button.auth-btn");
+        return exit?.querySelector("mat-icon")?.textContent.trim() === "exit_to_app" ? exit : null;
+    }
+
+    function setAccess(allowed, tasks = false) {
+        signedIn = allowed;
+        canUseTasks = allowed && tasks;
+        document.body.toggleAttribute("data-wmsplus-signed-in", canUseTasks);
+        if (reportedAccess !== allowed) {
+            reportedAccess = allowed;
+            void chrome.runtime.sendMessage({ type: "wmsplus-session-visibility", active: allowed }).catch(() => {});
+        }
+        headerMenu.setReady(allowed);
+        headerMenu.setTaskAccess(canUseTasks);
+        if (!canUseTasks) {
+            closeWorkspace();
+            nativeMenuObserver.disconnect();
+            menu?.section.remove();
+            menu = null;
+        }
+        if (!allowed) document.getElementById("wmsplus-extension-search")?.remove();
+        reconcile();
+    }
+
+    function signOut(button) {
+        if (signingOut || !button) return;
+        signingOut = true;
+        nativeLogout = button;
+        setAccess(false);
+        sendAuth("wmsplus-profile-logout");
+        logoutTimer = setTimeout(() => finishLogout(false), 12000);
+    }
+
+    function finishLogout(ok) {
+        if (!signingOut) return;
+        clearTimeout(logoutTimer);
+        signingOut = false;
+        const button = nativeLogout;
+        nativeLogout = null;
+        if (!ok) {
+            window.alert("Не удалось выйти из WMS+. Попробуйте ещё раз.");
+            sendAuth("wmsplus-profile-connect");
+            return;
+        }
+        (button?.isConnected ? button : getNativeExit())?.click();
+    }
+
+    const headerMenu = createWmsplusHeaderMenu((action) => {
+        if (action === "logout") {
+            if (window.confirm("Выйти из WMS и WMS+?")) signOut(getNativeExit());
+        } else if (canUseTasks) openTasks(action);
+    });
+
+    function placeProfileLogin() {
+        const profile = /^\/profile\/employee-profile\/?$/.test(location.pathname)
+            ? document.querySelector("app-employee-profile") : null;
+        const actions = profile?.querySelector(".sections");
+        const button = actions?.querySelector(".wmsplus-profile-login");
+        if (signedIn || signingOut || !getNativeExit()) { button?.remove(); return; }
+        const template = actions?.querySelector("button");
+        if (!template || button) return;
+        const login = template.cloneNode(true);
+        login.removeAttribute("id");
+        login.classList.add("wmsplus-profile-login");
+        login.type = "button";
+        const label = login.querySelector(".mdc-button__label");
+        if (!label) return;
+        label.textContent = "Авторизоваться WMS+";
+        login.addEventListener("click", () => {
+            const id = profile.querySelector(".employee-id")?.textContent.match(/^EID:\s*(\d{1,20})\s*$/)?.[1];
+            if (!id) return;
+            pendingProfileId = id;
+            auth.show();
+            sendAuth("wmsplus-profile-fill", { id });
+        });
+        actions.append(login);
+    }
 
     function syncSelection() {
         if (!menu) return;
@@ -13,53 +112,51 @@
         else menu.item.removeAttribute("aria-current");
     }
 
-    function restoreWorkspaceHeader(workspace) {
-        const mount = workspace.headerMount;
+    function restoreWorkspaceHeader() {
+        const mount = headerMount;
         if (!mount) return;
         mount.nativeTitle?.removeAttribute(replacedHeader);
         mount.nativeExit?.removeAttribute(replacedHeader);
         mount.title?.remove();
-        workspace.headerMenu.close();
-        workspace.headerMenu.element.remove();
-        workspace.headerMount = null;
+        headerMenu.close();
+        headerMenu.element.remove();
+        headerMount = null;
     }
 
     function syncWorkspaceHeader() {
-        if (!activeWorkspace) return;
         const topbar = document.querySelector("app-top-menu");
-        const nativeTitle = topbar?.querySelector(":scope > .container.middle:not(.wmsplus-header-title)");
-        const exit = topbar?.querySelector(":scope > button.auth-btn");
-        const nativeExit = exit?.querySelector("mat-icon")?.textContent.trim() === "exit_to_app" ? exit : null;
-        const workspace = activeWorkspace;
-        const mount = workspace.headerMount;
+        const nativeTitle = activeWorkspace && topbar?.querySelector(":scope > .container.middle:not(.wmsplus-header-title)");
+        const nativeExit = signedIn && getNativeExit();
+        const mount = headerMount;
         if (mount?.nativeTitle === nativeTitle && mount?.nativeExit === nativeExit
-            && (!nativeTitle || mount.title.isConnected) && (!nativeExit || workspace.headerMenu.element.isConnected)) return;
-        restoreWorkspaceHeader(workspace);
-        if (!topbar) return;
+            && (!nativeTitle || mount.title.isConnected) && (!nativeExit || headerMenu.element.isConnected)) return;
+        restoreWorkspaceHeader();
+        if (!nativeTitle && !nativeExit) return;
 
-        const title = nativeTitle?.cloneNode(false);
+        const title = nativeTitle ? nativeTitle.cloneNode(false) : null;
         if (title) {
             title.removeAttribute("id");
             title.classList.add("wmsplus-header-title");
-            title.textContent = workspace.page.title;
+            title.textContent = activeWorkspace.page.title;
             nativeTitle.after(title);
             nativeTitle.setAttribute(replacedHeader, "");
         }
         if (nativeExit) {
-            nativeExit.after(workspace.headerMenu.element);
+            nativeExit.after(headerMenu.element);
             nativeExit.setAttribute(replacedHeader, "");
         }
-        workspace.headerMount = { nativeTitle, nativeExit, title };
+        headerMount = { nativeTitle, nativeExit, title };
     }
 
     function closeWorkspace() {
         if (!activeWorkspace) return;
         const { area, panel } = activeWorkspace;
-        restoreWorkspaceHeader(activeWorkspace);
         activeWorkspace = null;
         panel.remove();
         area.removeAttribute("data-wmsplus-workspace-active");
         syncSelection();
+        headerMenu.setAlert(false);
+        syncWorkspaceHeader();
     }
 
     function closeNativeMenu() {
@@ -70,10 +167,12 @@
         closeControl?.click();
     }
 
-    function openTasks() {
+    function openTasks(action) {
+        if (!canUseTasks) return;
         const area = document.querySelector("mat-sidenav-content");
         if (!area) return;
         if (activeWorkspace?.area === area) {
+            if (action) dispatchAction(activeWorkspace, action);
             closeNativeMenu();
             return;
         }
@@ -89,13 +188,10 @@
         frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
         frame.allow = "clipboard-write";
         frame.src = tasksPage.url;
-        const headerMenu = createWmsplusHeaderMenu((action) => {
-            frame.contentWindow?.postMessage({ type: "wmsplus-opp-menu-action", action }, workspaceOrigin);
-        });
-        const workspace = { area, panel, frame, headerMenu, page: tasksPage, address: location.href };
+        const workspace = { area, panel, frame, action, page: tasksPage, address: location.href };
         frame.addEventListener("load", () => {
             if (workspace !== activeWorkspace) return;
-            headerMenu.setReady(false);
+            workspace.ready = false;
             headerMenu.setAlert(false);
             frame.contentWindow?.postMessage({ type: "wmsplus-opp-menu-connect" }, workspaceOrigin);
         });
@@ -106,6 +202,13 @@
         syncSelection();
         syncWorkspaceHeader();
         closeNativeMenu();
+    }
+
+    function dispatchAction(workspace, action) {
+        workspace.action = action;
+        if (!workspace.ready) return;
+        workspace.frame.contentWindow?.postMessage({ type: "wmsplus-opp-menu-action", action }, workspaceOrigin);
+        workspace.action = null;
     }
 
     function setMenuExpanded(expanded) {
@@ -192,7 +295,8 @@
     function reconcile() {
         pendingFrame = 0;
         if (activeWorkspace && (!activeWorkspace.panel.isConnected || activeWorkspace.address !== location.href)) closeWorkspace();
-        placeMenu();
+        placeProfileLogin();
+        if (canUseTasks && getNativeExit()) placeMenu();
         syncWorkspaceHeader();
     }
 
@@ -201,23 +305,42 @@
     }
 
     document.addEventListener("click", (event) => {
+        if (signedIn && event.target instanceof Element) {
+            const button = event.target.closest("button.auth-btn, wh-app-menu .logout-btn");
+            if (button && (button === getNativeExit() || button.matches(".logout-btn"))) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                signOut(button);
+                return;
+            }
+        }
         if (!activeWorkspace || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
             || !(event.target instanceof Element)) return;
         const link = event.target.closest("wh-app-menu a[href], wh-app-menu .logout-btn");
         if (link && !menu?.section.contains(link) && link.target !== "_blank") closeWorkspace();
     }, true);
     document.addEventListener("pointerdown", (event) => {
-        const headerMenu = activeWorkspace?.headerMenu;
-        if (headerMenu && event.target instanceof Node && !headerMenu.element.contains(event.target)) headerMenu.close();
+        if (event.target instanceof Node && !headerMenu.element.contains(event.target)) headerMenu.close();
     }, true);
     window.addEventListener("message", (event) => {
-        const workspace = activeWorkspace;
-        if (!workspace || event.origin !== workspaceOrigin || event.source !== workspace.frame.contentWindow) return;
-        if (event.data?.type === "wmsplus-opp-menu-state") {
-            workspace.headerMenu.setReady(true);
-            workspace.headerMenu.setAlert(event.data.hasAlert === true);
+        if (event.origin !== workspaceOrigin) return;
+        if (event.source === auth.frame.contentWindow) {
+            if (event.data?.type === "wmsplus-profile-session" && !signingOut) {
+                const allowed = event.data.signedIn === true && Boolean(getNativeExit());
+                if (allowed) auth.hide();
+                setAccess(allowed, event.data.canUseTasks === true);
+            }
+            if (event.data?.type === "wmsplus-profile-logout-result") finishLogout(event.data.ok === true);
+            return;
         }
-        if (event.data?.type === "wmsplus-opp-menu-dismiss") workspace.headerMenu.close();
+        const workspace = activeWorkspace;
+        if (!workspace || event.source !== workspace.frame.contentWindow) return;
+        if (event.data?.type === "wmsplus-opp-menu-state") {
+            workspace.ready = true;
+            headerMenu.setAlert(event.data.hasAlert === true);
+            if (workspace.action) dispatchAction(workspace, workspace.action);
+        }
+        if (event.data?.type === "wmsplus-opp-menu-dismiss") headerMenu.close();
     });
     window.addEventListener("popstate", scheduleReconcile);
     window.addEventListener("hashchange", scheduleReconcile);

@@ -114,7 +114,7 @@ const createWmsplusHeaderMenu = (onAction) => {
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
         event.preventDefault();
         open();
-        items.at(event.key === "ArrowDown" ? 0 : -1).focus();
+        items.filter((item) => !item.hidden).at(event.key === "ArrowDown" ? 0 : -1).focus();
     });
     element.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && strip.classList.contains("is-open")) {
@@ -123,16 +123,17 @@ const createWmsplusHeaderMenu = (onAction) => {
             close(true);
         }
         if (!strip.contains(event.target)) return;
-        const index = items.indexOf(event.target);
+        const available = items.filter((item) => !item.hidden);
+        const index = available.indexOf(event.target);
         const indices = {
-            ArrowDown: (index + 1) % items.length,
-            ArrowUp: (index + items.length - 1) % items.length,
+            ArrowDown: (index + 1) % available.length,
+            ArrowUp: (index + available.length - 1) % available.length,
             Home: 0,
-            End: items.length - 1,
+            End: available.length - 1,
         };
         if (!Object.hasOwn(indices, event.key)) return;
         event.preventDefault();
-        items[indices[event.key]].focus();
+        available[indices[event.key]].focus();
     });
 
     return {
@@ -141,6 +142,9 @@ const createWmsplusHeaderMenu = (onAction) => {
         setReady(ready) {
             if (!ready) close();
             trigger.disabled = !ready;
+        },
+        setTaskAccess(allowed) {
+            items.slice(0, 4).forEach((item) => item.toggleAttribute("hidden", !allowed));
         },
         setAlert(hasAlert) { notificationItem.classList.toggle("has-alert", hasAlert); },
     };

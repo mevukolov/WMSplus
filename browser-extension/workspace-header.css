@@ -102,6 +102,7 @@
 .wmsplus-header-strip.is-open .wmsplus-header-item:nth-child(4) { transition-delay: .16s; }
 .wmsplus-header-strip.is-open .wmsplus-header-item:nth-child(5) { transition-delay: .2s; }
 .wmsplus-header-item svg { width: 18px; height: 18px; position: relative; z-index: 1; pointer-events: none; }
+.wmsplus-header-item[hidden] { display: none; }
 
 .wmsplus-header-strip.is-open .wmsplus-header-item:is(:hover, :focus-visible) {
     background: var(--wmsplus-menu-accent);
