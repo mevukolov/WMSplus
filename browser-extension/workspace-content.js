@@ -88,15 +88,20 @@
         if (signedIn || signingOut || !getNativeExit()) { button?.remove(); return; }
         const template = actions?.querySelector("button");
         if (!template || button) return;
-        const login = template.cloneNode(true);
-        login.removeAttribute("id");
-        login.classList.add("wmsplus-profile-login");
+        const login = document.createElement("button");
         login.type = "button";
-        const label = login.querySelector(".mdc-button__label");
-        if (!label) return;
+        login.className = "mdc-button mat-mdc-button-base mat-mdc-button mat-unthemed wmsplus-profile-login";
+        for (const name of template.getAttributeNames()) {
+            if (name.startsWith("_ngcontent-")) login.setAttribute(name, "");
+        }
+        const ripple = document.createElement("span");
+        ripple.className = "mat-mdc-button-persistent-ripple mdc-button__ripple";
+        const label = document.createElement("span");
+        label.className = "mdc-button__label";
         label.textContent = "Авторизоваться WMS+";
+        login.append(ripple, label);
         login.addEventListener("click", () => {
-            const id = profile.querySelector(".employee-id")?.textContent.match(/^EID:\s*(\d{1,20})\s*$/)?.[1];
+            const id = profile.querySelector(".employee-id")?.textContent.trim().match(/^EID:\s*(\d{1,20})$/)?.[1];
             if (!id) return;
             pendingProfileId = id;
             auth.show();
