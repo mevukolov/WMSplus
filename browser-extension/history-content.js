@@ -28,6 +28,9 @@
         button { padding: 6px 12px; color: #fff; background: #5934df; border: 0; border-radius: 8px; font: inherit; cursor: pointer; }
         a { color: #5330cc; font-weight: 650; }
         span { color: #525268; }
+        ol { max-height: min(28vh, 240px); overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+        li { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0; padding: 6px 10px; border-radius: 6px; color: #242038; background: #f4efff; }
+        time { color: #525268; font-variant-numeric: tabular-nums; }
     `);
     shadow.adoptedStyleSheets = [style];
     const bar = document.createElement("div");
@@ -41,7 +44,10 @@
     const status = document.createElement("span");
     status.setAttribute("role", "status");
     bar.append(reload, details, status);
-    shadow.append(bar);
+    const fallback = document.createElement("ol");
+    fallback.setAttribute("aria-label", "События WMS+");
+    fallback.hidden = true;
+    shadow.append(bar, fallback);
 
     function readProduct() {
         if (!/^\/goods\/status\/history\/?$/.test(location.pathname)) return null;
@@ -68,19 +74,26 @@
         return Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}.${ms}+03:00`);
     }
 
-    function drawRows(body, force = false) {
-        if (!body || !events.length) return;
+    function formatTimestamp(value) {
+        return timestamp.format(value).replace(", ", " ").replace(/,(\d{3})$/, ":$1");
+    }
+
+    function drawRows(body) {
+        if (!body || !events.length) return false;
+        const viewport = body.closest("wh-scroll-container") || body;
+        if (!viewport.clientHeight || !viewport.clientWidth || !body.getClientRects().length
+            || getComputedStyle(body).visibility !== "visible") return false;
         const table = body.parentElement;
         const headers = [...(table.tHead?.rows[0]?.cells || [])];
         const dateIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-dt"));
         const statusIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-state_id"));
         const descriptionIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-state_descr"));
-        if ([dateIndex, statusIndex, descriptionIndex].includes(-1)) return;
+        if ([dateIndex, statusIndex, descriptionIndex].includes(-1)) return false;
         const nativeRows = [...body.rows].filter((row) => !inserted.has(row))
             .map((row) => ({ row, date: row.cells[dateIndex]?.textContent }));
-        if (!force && previousRows.length === nativeRows.length
+        if (previousRows.length === nativeRows.length
             && nativeRows.every(({ row, date }, i) => row === previousRows[i].row && date === previousRows[i].date)
-            && inserted.size === events.length && [...inserted].every((row) => row.parentElement === body)) return;
+            && inserted.size === events.length && [...inserted].every((row) => row.parentElement === body)) return true;
         removeRows();
         previousRows = nativeRows;
 
@@ -101,7 +114,7 @@
             headers.forEach((_, index) => {
                 const cell = row.insertCell();
                 cell.className = cellClasses[index] || "";
-                if (index === dateIndex) cell.textContent = timestamp.format(at).replace(", ", " ").replace(/,(\d{3})$/, ":$1");
+                if (index === dateIndex) cell.textContent = formatTimestamp(at);
                 if (index === statusIndex) {
                     cell.textContent = "WMS+";
                     cell.style.fontWeight = "700";
@@ -110,6 +123,18 @@
                 if (index === descriptionIndex) cell.textContent = label;
             });
         });
+        return true;
+    }
+
+    function drawFallback() {
+        fallback.replaceChildren(...events.map(({ at, label }) => {
+            const item = document.createElement("li");
+            const time = document.createElement("time");
+            time.dateTime = new Date(at).toISOString();
+            time.textContent = formatTimestamp(at);
+            item.append(time, "WMS+ · " + label);
+            return item;
+        }));
     }
 
     function reconcile() {
@@ -121,6 +146,8 @@
             active = product;
             events = [];
             removeRows();
+            fallback.replaceChildren();
+            fallback.hidden = true;
             status.textContent = "";
             reload.textContent = "Загрузить события WMS+";
             if (!product) {
@@ -128,9 +155,12 @@
                 return;
             }
         }
-        if (product.title.nextElementSibling !== controls) product.title.after(controls);
+        // The corporate history grid has two rows: title and scroll viewport.
+        // Keep the extension inside the title so the viewport stays in 1fr.
+        if (controls.parentElement !== product.title) product.title.append(controls);
         details.href = searchPage + "#shk=" + product.shk;
-        drawRows(product.body);
+        const inline = drawRows(product.body);
+        fallback.hidden = inline || !events.length;
     }
 
     function loadHistory() {
@@ -167,7 +197,8 @@
         request.overlay.close();
         request = null;
         removeRows();
-        drawRows(readProduct()?.body, true);
+        drawFallback();
+        reconcile();
         status.textContent = events.length ? "Событий WMS+ · " + events.length : "По этому ШК событий WMS+ нет.";
         reload.textContent = "Обновить события WMS+";
     });
@@ -177,7 +208,11 @@
         if (!refreshFrame) refreshFrame = requestAnimationFrame(reconcile);
     });
     observer.observe(document.querySelector("app-goods-status") || document.body, {
-        childList: true, subtree: true, characterData: true,
+        childList: true, subtree: true, characterData: true, attributes: true,
+        attributeFilter: ["class", "style", "hidden"],
+    });
+    window.addEventListener("resize", () => {
+        if (!refreshFrame) refreshFrame = requestAnimationFrame(reconcile);
     });
     globalThis.wmsPlusReloadItemHistory = loadHistory;
     loadHistory();
