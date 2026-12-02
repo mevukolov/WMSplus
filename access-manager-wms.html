@@ -1,0 +1,12 @@
+---
+layout: null
+---
+{%- capture manager_page -%}{%- include_relative access_manager.html -%}{%- endcapture -%}
+{%- assign gate_scripts = '<script src="access-manager-embed.js?v=1" defer></script><script src="access_manager.js?v=wms-roles-1" defer></script>' -%}
+{%- assign workspace_style = '<style>body .header,body #sidebar,body #menu-overlay,body #btn-add-user,body button[data-act="del"],body .mb:has(#m-pass){display:none!important}.access-manager-locked body > :not(.access-manager-status){display:none!important}.access-manager-status{margin:2rem auto;text-align:center}body > main.wrap{margin-top:0!important;padding-top:0}</style></head>' -%}
+{{- manager_page
+    | replace_first: '<html lang="ru">', '<html lang="ru" class="access-manager-locked">'
+    | replace_first: '<script src="access_manager.js" defer></script>', gate_scripts
+    | replace_first: '</head>', workspace_style
+    | replace_first: 'Управление пользователями', 'Роли доступа WMS+'
+-}}

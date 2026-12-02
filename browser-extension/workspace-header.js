@@ -144,7 +144,7 @@ const createWmsplusHeaderMenu = (onAction) => {
             trigger.disabled = !ready;
         },
         setTaskAccess(allowed) {
-            items.slice(0, 4).forEach((item) => item.toggleAttribute("hidden", !allowed));
+            items.slice(0, 3).forEach((item) => item.toggleAttribute("hidden", !allowed));
         },
         setAlert(hasAlert) { notificationItem.classList.toggle("has-alert", hasAlert); },
     };

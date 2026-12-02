@@ -2,7 +2,7 @@
     const workspace = location.pathname.endsWith("/tasks-wms.html");
     if (!workspace && (window.parent === window || new URLSearchParams(location.search).get("wmsEmbed") !== "opp")) return;
 
-    const loginUrl = workspace ? "search_login.html?workspace=opp&headerMenu=1#wmsPage=opp-workspace" : "search_login.html#wmsPage=opp";
+    const loginUrl = workspace ? "search_login.html?workspace=opp&headerMenu=2#wmsPage=opp-workspace" : "search_login.html#wmsPage=opp";
     const root = document.documentElement;
     root.classList.add("wms-opp-embed-pending");
     const notice = document.createElement("section");

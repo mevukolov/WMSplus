@@ -19,7 +19,7 @@
     const corporateProfile = window.parent !== window && fragment.get("wmsPage") === "corporate-profile";
     const embeddedOpp = window.parent !== window && fragment.get("wmsPage") === "opp";
     const special = fragment.get("wmsSpecial");
-    const searchPage = oppWorkspace ? "tasks-wms.html?headerMenu=1" : embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + (/^[0-9]{6,32}$/.test(linkedShk)
+    const searchPage = oppWorkspace ? "tasks-wms.html?headerMenu=2" : embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + (/^[0-9]{6,32}$/.test(linkedShk)
         ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "")
             + (["two", "empty"].includes(special) ? "&wmsSpecial=" + special : "") : "");
 
@@ -52,7 +52,12 @@
             const { data } = await supabaseClient.from("users").select("id,accesses")
                 .eq("auth_uid", identity.user.id).maybeSingle();
             const roles = Array.isArray(data?.accesses) ? data.accesses : String(data?.accesses || "").split(",").map((role) => role.trim());
-            result({ signedIn: Boolean(data), canUseTasks: roles.includes("opp_tasks") });
+            let canManageAccess = false;
+            if (roles.includes("access_manager")) {
+                const { data: granted } = await supabaseClient.rpc("wms_can_manage_access");
+                canManageAccess = granted === true;
+            }
+            result({ signedIn: Boolean(data), canUseTasks: roles.includes("opp_tasks"), canManageAccess });
         }
 
         if (oppWorkspace || embeddedOpp) document.querySelector(".search-login-title").textContent = "Задачи ОПП";

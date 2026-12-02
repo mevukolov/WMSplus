@@ -41,11 +41,16 @@ Deno.serve(async (req) => {
   // constructed client) session, not the Authorization header passed via
   // global.headers, which only affects REST/Storage/Functions calls, not
   // the auth module's own session handling.
-  const callerClient = createClient(SUPABASE_URL, ANON_KEY);
+  const callerClient = createClient(SUPABASE_URL, ANON_KEY, {
+    global: { headers: { Authorization: `Bearer ${bearerToken}` } },
+    auth: { persistSession: false },
+  });
   const { data: callerData, error: callerError } = await callerClient.auth.getUser(bearerToken);
   if (callerError || !callerData?.user) {
     return json(401, { ok: false, error: "Invalid session." });
   }
+  const { data: canManage, error: accessError } = await callerClient.rpc("wms_can_manage_access");
+  if (accessError || canManage !== true) return json(403, { ok: false, error: "Access Manager permission required." });
 
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== "object") return json(400, { ok: false, error: "Invalid JSON body." });

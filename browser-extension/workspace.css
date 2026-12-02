@@ -22,3 +22,14 @@ mat-sidenav-content[data-wmsplus-workspace-active] > :not(.wmsplus-opp-workspace
     height: 100%;
     border: 0;
 }
+
+.wmsplus-opp-drawer {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    z-index: 2147483646;
+}
+
+.wmsplus-opp-drawer[hidden] { display: none; }

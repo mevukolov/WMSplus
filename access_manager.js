@@ -43,7 +43,7 @@
     async function loadUsers() {
         const { data, error } = await supabaseClient
             .from("users")
-            .select("*")
+            .select("id,fio,accesses")
             .order("id");
 
         if (error) {
@@ -84,19 +84,26 @@
         users.forEach(u => {
             const tr = document.createElement("tr");
 
-            tr.innerHTML = `
-                <td style="padding:8px;">${u.id}</td>
-                <td style="padding:8px;">${u.fio || ""}</td>
-                <td style="padding:8px;">${Array.isArray(u.accesses) ? u.accesses.join(", ") : ""}</td>
-                <td style="padding:8px;white-space:nowrap;">
-                    <button class="btn btn-outline" data-id="${u.id}" data-act="edit">✏️</button>
-                    <button class="btn btn-outline" data-id="${u.id}" data-act="del">🗑️</button>
-                </td>
-            `;
-
-            tr.querySelectorAll("button").forEach(b => {
-                b.onclick = handleAction;
-            });
+            for (const value of [u.id, u.fio || "", Array.isArray(u.accesses) ? u.accesses.join(", ") : ""]) {
+                const cell = tr.insertCell();
+                cell.style.padding = "8px";
+                cell.textContent = value;
+            }
+            const actions = tr.insertCell();
+            actions.style.padding = "8px";
+            actions.style.whiteSpace = "nowrap";
+            for (const [action, label, icon] of [["edit", "Редактировать доступы", "✏️"], ["del", "Удалить", "🗑️"]]) {
+                if (action === "del" && window.wmsAccessManagerEmbed) continue;
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "btn btn-outline";
+                button.dataset.id = u.id;
+                button.dataset.act = action;
+                button.setAttribute("aria-label", label);
+                button.textContent = icon;
+                button.onclick = handleAction;
+                actions.append(button);
+            }
 
             tbody.appendChild(tr);
         });
@@ -266,7 +273,7 @@
         if (!id) return;
 
         if (act === "edit") {
-            const u = users.find(x => x.id === id);
+            const u = users.find(x => String(x.id) === id);
             if (u) openModal(u);
         }
 
@@ -322,6 +329,20 @@
             .filter(ch => ch.checked)
             .map(ch => ch.value);
 
+        if (window.wmsAccessManagerEmbed) {
+            if (!editModeUserId) return;
+            const known = new Set(Array.from(checks, (check) => check.value));
+            const existing = users.find((user) => user.id === editModeUserId)?.accesses || [];
+            const { error } = await supabaseClient.from("users")
+                .update({ accesses: [...accesses, ...existing.filter((code) => !known.has(code))] })
+                .eq("id", editModeUserId);
+            if (error) { MiniUI.toast("Ошибка сохранения", { type: "error" }); return; }
+            MiniUI.toast("Сохранено", { type: "success" });
+            closeModal();
+            await loadUsers();
+            return;
+        }
+
         if (!editModeUserId) {
             if (!pass) {
                 MiniUI.toast("Пароль обязателен для нового пользователя", { type: "warning" });
@@ -374,6 +395,7 @@
     // ===============================================
 
     (async () => {
+        if (window.wmsAccessManagerEmbed && !(await window.wmsAccessManagerEmbed)) return;
         await loadPages();
         await loadUsers();
     })();

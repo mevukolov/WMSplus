@@ -1,20 +1,23 @@
 (() => {
-    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=1", title: "Задачи ОПП" };
+    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=2", title: "Задачи ОПП" };
     const workspaceOrigin = new URL(tasksPage.url).origin;
+    const rolesPage = { url: workspaceOrigin + "/WMSplus/access-manager-wms.html", title: "Роли доступа WMS+" };
     const replacedHeader = "data-wmsplus-header-replaced";
     let activeWorkspace;
+    let activeDrawer;
     let menu;
     let pendingFrame = 0;
     let signedIn = false;
     let reportedAccess;
     let canUseTasks = false;
+    let canManageAccess = false;
     let signingOut = false;
     let logoutTimer;
     let nativeLogout;
     let headerMount;
     let pendingProfileId;
     const auth = globalThis.wmsPlusShowSearchOverlay(
-        workspaceOrigin + "/WMSplus/search_login.html?workspace=profile#wmsPage=corporate-profile",
+        workspaceOrigin + "/WMSplus/search_login.html?workspace=profile&roles=1#wmsPage=corporate-profile",
         () => {
             sendAuth("wmsplus-profile-connect");
             if (pendingProfileId) sendAuth("wmsplus-profile-fill", { id: pendingProfileId });
@@ -31,9 +34,10 @@
         return exit?.querySelector("mat-icon")?.textContent.trim() === "exit_to_app" ? exit : null;
     }
 
-    function setAccess(allowed, tasks = false) {
+    function setAccess(allowed, tasks = false, manage = false) {
         signedIn = allowed;
         canUseTasks = allowed && tasks;
+        canManageAccess = allowed && manage;
         document.body.toggleAttribute("data-wmsplus-signed-in", canUseTasks);
         if (reportedAccess !== allowed) {
             reportedAccess = allowed;
@@ -42,10 +46,15 @@
         headerMenu.setReady(allowed);
         headerMenu.setTaskAccess(canUseTasks);
         if (!canUseTasks) {
-            closeWorkspace();
+            closeDrawer();
+            if (activeWorkspace?.page === tasksPage) closeWorkspace();
             nativeMenuObserver.disconnect();
             menu?.section.remove();
             menu = null;
+        }
+        if (!canManageAccess) {
+            document.querySelector(".wmsplus-roles-link")?.remove();
+            if (activeWorkspace?.page === rolesPage) closeWorkspace();
         }
         if (!allowed) document.getElementById("wmsplus-extension-search")?.remove();
         reconcile();
@@ -77,7 +86,18 @@
     const headerMenu = createWmsplusHeaderMenu((action) => {
         if (action === "logout") {
             if (window.confirm("Выйти из WMS и WMS+?")) signOut(getNativeExit());
-        } else if (canUseTasks) openTasks(action);
+        } else if (action === "profile") {
+            closeDrawer();
+            closeWorkspace();
+            const profilePath = "/profile/employee-profile";
+            if (location.pathname.replace(/\/$/, "") === profilePath) return;
+            const link = [...document.querySelectorAll("wh-app-menu a[href]")]
+                .find((item) => new URL(item.href).pathname === profilePath);
+            if (link) link.click();
+            else location.assign(profilePath);
+        } else if (canUseTasks && activeWorkspace?.page === tasksPage) {
+            dispatchAction(activeWorkspace, action);
+        } else if (canUseTasks) openDrawer(action);
     });
 
     function placeProfileLogin() {
@@ -112,8 +132,9 @@
 
     function syncSelection() {
         if (!menu) return;
-        menu.item.classList.toggle("mdc-list-item--activated", Boolean(activeWorkspace));
-        if (activeWorkspace) menu.item.setAttribute("aria-current", "page");
+        const selected = activeWorkspace?.page === tasksPage;
+        menu.item.classList.toggle("mdc-list-item--activated", selected);
+        if (selected) menu.item.setAttribute("aria-current", "page");
         else menu.item.removeAttribute("aria-current");
     }
 
@@ -172,12 +193,32 @@
         closeControl?.click();
     }
 
-    function openTasks(action) {
-        if (!canUseTasks) return;
+    function closeDrawer() {
+        if (!activeDrawer) return;
+        clearTimeout(activeDrawer.timeout);
+        activeDrawer.frame.remove();
+        activeDrawer = null;
+    }
+
+    function openDrawer(action) {
+        closeDrawer();
+        const frame = document.createElement("iframe");
+        frame.className = "wmsplus-opp-drawer";
+        frame.title = { notifications: "Уведомления", feed: "Лента без ШК", shift: "Пульс смены" }[action];
+        frame.referrerPolicy = "no-referrer";
+        frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
+        frame.allow = "clipboard-write";
+        frame.src = tasksPage.url + "&drawer=" + encodeURIComponent(action);
+        frame.hidden = true;
+        activeDrawer = { frame, address: location.href, timeout: setTimeout(closeDrawer, 20000) };
+        document.body.append(frame);
+    }
+
+    function openWorkspace(page) {
+        if (page === tasksPage ? !canUseTasks : !canManageAccess) return;
         const area = document.querySelector("mat-sidenav-content");
         if (!area) return;
-        if (activeWorkspace?.area === area) {
-            if (action) dispatchAction(activeWorkspace, action);
+        if (activeWorkspace?.area === area && activeWorkspace.page === page) {
             closeNativeMenu();
             return;
         }
@@ -185,15 +226,15 @@
 
         const panel = document.createElement("section");
         panel.className = "wmsplus-opp-workspace";
-        panel.setAttribute("aria-label", tasksPage.title);
+        panel.setAttribute("aria-label", page.title);
 
         const frame = document.createElement("iframe");
-        frame.title = tasksPage.title;
+        frame.title = page.title;
         frame.referrerPolicy = "no-referrer";
         frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
         frame.allow = "clipboard-write";
-        frame.src = tasksPage.url;
-        const workspace = { area, panel, frame, action, page: tasksPage, address: location.href };
+        frame.src = page.url;
+        const workspace = { area, panel, frame, page, address: location.href };
         frame.addEventListener("load", () => {
             if (workspace !== activeWorkspace) return;
             workspace.ready = false;
@@ -289,7 +330,7 @@
         header.addEventListener("blur", () => header.classList.remove("cdk-keyboard-focused"));
         item.addEventListener("click", (event) => {
             event.preventDefault();
-            openTasks();
+            openWorkspace(tasksPage);
         });
         accordion.prepend(section);
         nativeMenuObserver.disconnect();
@@ -297,11 +338,42 @@
         syncSelection();
     }
 
+    function placeRolesLink() {
+        const headings = document.querySelectorAll("wh-app-menu mat-panel-description");
+        const heading = [...headings].find((item) => item.textContent.trim() === "Настройки");
+        const list = heading?.closest("mat-expansion-panel")?.querySelector("mat-nav-list");
+        if (!list) return;
+        const mounted = list.querySelector(".wmsplus-roles-link");
+        const template = list.querySelector("a[mat-list-item]");
+        if (mounted || !template) return;
+        const link = template.cloneNode(true);
+        const label = link.querySelector(".mat-mdc-list-item-title");
+        if (!label) return;
+        label.textContent = rolesPage.title;
+        link.classList.remove("active", "mdc-list-item--activated");
+        link.classList.add("wmsplus-roles-link");
+        link.removeAttribute("id");
+        link.removeAttribute("target");
+        link.removeAttribute("title");
+        link.removeAttribute("aria-current");
+        link.href = rolesPage.url;
+        link.querySelector(".mat-mdc-list-item-unscoped-content")?.replaceChildren();
+        link.addEventListener("click", (event) => {
+            event.preventDefault();
+            openWorkspace(rolesPage);
+        });
+        list.append(link);
+    }
+
     function reconcile() {
         pendingFrame = 0;
+        if (activeDrawer && activeDrawer.address !== location.href) closeDrawer();
         if (activeWorkspace && (!activeWorkspace.panel.isConnected || activeWorkspace.address !== location.href)) closeWorkspace();
         placeProfileLogin();
         if (canUseTasks && getNativeExit()) placeMenu();
+        if (canManageAccess && getNativeExit()) placeRolesLink();
+        const rolesLink = document.querySelector(".wmsplus-roles-link");
+        rolesLink?.classList.toggle("mdc-list-item--activated", activeWorkspace?.page === rolesPage);
         syncWorkspaceHeader();
     }
 
@@ -322,7 +394,7 @@
         if (!activeWorkspace || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
             || !(event.target instanceof Element)) return;
         const link = event.target.closest("wh-app-menu a[href], wh-app-menu .logout-btn");
-        if (link && !menu?.section.contains(link) && link.target !== "_blank") closeWorkspace();
+        if (link && !menu?.section.contains(link) && !link.matches(".wmsplus-roles-link") && link.target !== "_blank") closeWorkspace();
     }, true);
     document.addEventListener("pointerdown", (event) => {
         if (event.target instanceof Node && !headerMenu.element.contains(event.target)) headerMenu.close();
@@ -333,9 +405,18 @@
             if (event.data?.type === "wmsplus-profile-session" && !signingOut) {
                 const allowed = event.data.signedIn === true && Boolean(getNativeExit());
                 if (allowed) auth.hide();
-                setAccess(allowed, event.data.canUseTasks === true);
+                setAccess(allowed, event.data.canUseTasks === true, event.data.canManageAccess === true);
             }
             if (event.data?.type === "wmsplus-profile-logout-result") finishLogout(event.data.ok === true);
+            return;
+        }
+        if (activeDrawer && event.source === activeDrawer.frame.contentWindow) {
+            if (event.data?.type === "wmsplus-opp-drawer-closed") closeDrawer();
+            else if (event.data?.type === "wmsplus-opp-menu-state") {
+                clearTimeout(activeDrawer.timeout);
+                activeDrawer.frame.hidden = false;
+                activeDrawer.frame.focus();
+            }
             return;
         }
         const workspace = activeWorkspace;
