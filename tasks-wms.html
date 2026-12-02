@@ -5,9 +5,12 @@ layout: null
 {%- assign header_start = '<header class="header">' -%}
 {%- assign header_content = tasks_page | split: header_start | slice: 1, 1 | first | split: '</header>' | first -%}
 {%- capture tasks_header -%}{{ header_start }}{{ header_content }}</header>{%- endcapture -%}
+{%- capture workspace_menu -%}<div hidden>{{ header_content }}</div>{%- endcapture -%}
 {%- assign workspace_style = '<style>body > .tasks-wrap { padding-top: 0; }</style></head>' -%}
+{%- assign workspace_scripts = '<script src="opp-workspace-menu.js?v=20261202"></script></body>' -%}
 {{- tasks_page
-    | remove_first: tasks_header
+    | replace_first: tasks_header, workspace_menu
     | replace_first: '</head>', workspace_style
-    | replace_first: 'src="opp-embed.js?', 'src="opp-embed.js?workspace=1&amp;'
+    | replace_first: 'src="opp-embed.js?', 'src="opp-embed.js?workspace=2&amp;'
+    | replace_first: '</body>', workspace_scripts
 -}}

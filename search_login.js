@@ -18,7 +18,7 @@
     const oppWorkspace = fragment.get("wmsPage") === "opp-workspace";
     const embeddedOpp = window.parent !== window && fragment.get("wmsPage") === "opp";
     const special = fragment.get("wmsSpecial");
-    const searchPage = oppWorkspace ? "tasks-wms.html" : embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + (/^[0-9]{6,32}$/.test(linkedShk)
+    const searchPage = oppWorkspace ? "tasks-wms.html?headerMenu=1" : embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + (/^[0-9]{6,32}$/.test(linkedShk)
         ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "")
             + (["two", "empty"].includes(special) ? "&wmsSpecial=" + special : "") : "");
 

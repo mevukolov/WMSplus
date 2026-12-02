@@ -76,7 +76,8 @@
     }
 
     function onHistoryPage() {
-        return /^\/goods\/status\/history\/?$/.test(location.pathname);
+        return /^\/goods\/status\/history\/?$/.test(location.pathname)
+            && !document.querySelector("mat-sidenav-content[data-wmsplus-workspace-active]");
     }
 
     function removeRows() {
