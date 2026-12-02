@@ -3848,8 +3848,9 @@
         if (!db || state.homeTrend.pureLossesLoading) return;
         state.homeTrend.pureLossesLoading = true;
         state.homeTrend.pureLossesError = "";
+        const today = state.today;
         try {
-            const since = addDays(state.today, -(HOME_TREND_HISTORY_DAYS - 1));
+            const since = addDays(today, -(HOME_TREND_HISTORY_DAYS - 1));
             const pageSize = 1000;
             const rows = [];
             for (let from = 0; ; from += pageSize) {
@@ -3857,7 +3858,7 @@
                     .select("date_lost,lr")
                     .eq("wh_id", WH_ID)
                     .gte("date_lost", since)
-                    .lte("date_lost", state.today)
+                    .lt("date_lost", today)
                     .order("date_lost", { ascending: true })
                     .range(from, from + pageSize - 1);
                 if (error) throw error;
@@ -3867,7 +3868,7 @@
             }
             const days = Array.from({ length: HOME_TREND_HISTORY_DAYS }, (_, index) => addDays(since, index));
             const knownLrs = new Set(PURE_LOSSES_LR_SECTIONS);
-            const byDay = new Map(days.map((day) => [day, new Map()]));
+            const byDay = new Map(days.slice(0, -1).map((day) => [day, new Map()]));
             rows.forEach((row) => {
                 const day = parseDateTime(row && row.date_lost).date;
                 const lr = pureLossesTrendLr(row);
@@ -3883,7 +3884,7 @@
                 if (PURE_LOSSES_LR_SECTIONS.includes(b)) return 1;
                 return a - b;
             });
-            const totalPoints = days.map((day) => Array.from(byDay.get(day).values()).reduce((sum, value) => sum + value, 0));
+            const totalPoints = days.map((day) => day === today ? null : Array.from(byDay.get(day).values()).reduce((sum, value) => sum + value, 0));
             state.homeTrend.pureLossesData = {
                 days,
                 series: [
@@ -3891,7 +3892,7 @@
                     ...lrs.map((lr, index) => ({
                         zone: lr + " LR",
                         color: HOME_TREND_PURE_LOSS_COLORS[index % HOME_TREND_PURE_LOSS_COLORS.length],
-                        points: days.map((day) => byDay.get(day).get(lr) || 0),
+                        points: days.map((day) => day === today ? null : byDay.get(day).get(lr) || 0),
                     })),
                 ],
                 reopenPoints: [],
@@ -3902,7 +3903,8 @@
             state.homeTrend.pureLossesError = "Не удалось загрузить чистые списания: " + (error && error.message ? error.message : String(error));
         } finally {
             state.homeTrend.pureLossesLoading = false;
-            if (state.homeTrend.mode === "pureLosses") renderHomeTrendCard();
+            if (today !== state.today) void loadHomePureLossesTrend();
+            else if (state.homeTrend.mode === "pureLosses") renderHomeTrendCard();
         }
     }
 
@@ -4226,6 +4228,7 @@
         // (та же логика видимости, что у xLabelsHtml выше).
         const dateLabelHitWidth = Math.min(days.length > 1 ? plotW / (days.length - 1) : plotW, 44);
         const dateLabelHitsHtml = days.map((day, index) => {
+            if (state.homeTrend.mode === "pureLosses" && index === days.length - 1) return "";
             if (index % dayTickEvery !== 0 && index !== days.length - 1 && day <= state.today) return "";
             return "<rect data-trend-date-label data-trend-day-index='" + index + "' x='" + (xFor(index) - dateLabelHitWidth / 2) + "' y='" + (height - padBottom) + "' width='" + dateLabelHitWidth + "' height='" + padBottom + "' fill='transparent' style='cursor:pointer' />";
         }).join("");
@@ -5361,6 +5364,7 @@
         state.review.loadPromise = (async () => {
             state.review.loading = true;
             renderReview();
+            renderRequests();
             try {
                 state.review.rows = await fetchReviewTaskRows(db);
                 // Fresh light rows -- any earlier upgrade-to-full is gone
@@ -10659,9 +10663,9 @@
     function renderRequests() {
         if (!$("requestsSectionsGrid") || !$("requestsTableWrap")) return;
         if (state.review.loading) {
-            setRequestsStatus("Загружаю задачи из Supabase...");
             $("requestsSectionsGrid").innerHTML = "";
-            $("requestsTableWrap").innerHTML = "<div class='empty-state'>Загружаю задачи...</div>";
+            $("requestsPickerFilters").innerHTML = "";
+            $("requestsTableWrap").innerHTML = mobileCurveLoaderHtml("Загружаем задачи…", "requestsLoaderFill");
             return;
         }
         const grouped = requestsGroupedRows();
@@ -10684,7 +10688,7 @@
             // blocks the (unrelated) rack/box zone view.
             renderNoShkZoneReviewPanel();
         } else if (state.requests.activeSection !== KO_SECTION && !state.review.loaded) {
-            $("requestsTableWrap").innerHTML = "<div class='empty-state'>Загружаю задачи...</div>";
+            $("requestsTableWrap").innerHTML = "<div class='empty-state'>Задачи пока недоступны.</div>";
         } else {
             renderRequestsTable(grouped);
         }
@@ -10722,7 +10726,7 @@
             if (state.requests.noShkReadyCount === count) return;
             state.requests.noShkReadyCount = count;
             captureNoShkReadySnapshot(count);
-            if ($("requestsSectionsGrid")) renderRequestsSections(requestsGroupedRows());
+            if ($("requestsSectionsGrid") && !state.review.loading) renderRequestsSections(requestsGroupedRows());
         }).catch(() => {}).finally(() => { noShkReadyCountFetching = false; });
     }
 
@@ -25884,6 +25888,7 @@
         state.calendarRange = null;
         renderCalendar();
         void loadKoRequests();
+        void loadHomePureLossesTrend();
     }
 
     function init() {
