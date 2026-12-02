@@ -19,6 +19,7 @@
     let enabled = true;
     let events = [];
     let previousRows = [];
+    let previousRowHeight = 0;
     let refreshFrame = 0;
 
     const controls = document.createElement("div");
@@ -55,7 +56,7 @@
     toggleLabel.append(toggle, toggleText);
     Object.assign(toggleLabel.style, {
         display: "inline-flex", alignItems: "center", gap: "8px", paddingInline: "8px",
-        cursor: "pointer", whiteSpace: "nowrap",
+        cursor: "pointer", whiteSpace: "nowrap", verticalAlign: "middle", position: "relative",
     });
     Object.assign(toggle.style, {
         width: "18px", height: "18px", margin: "0", accentColor: "var(--mat-sys-primary, #d40073)",
@@ -82,6 +83,7 @@
         inserted.forEach((row) => row.remove());
         inserted.clear();
         previousRows = [];
+        previousRowHeight = 0;
     }
 
     function removeCommentColumn() {
@@ -92,13 +94,19 @@
         commentTable = null;
     }
 
+    function copyTableScope(source, target) {
+        source?.getAttributeNames().filter((name) => name.startsWith("_ngcontent-"))
+            .forEach((name) => target.setAttribute(name, ""));
+    }
+
     function addCommentColumn(table, headers, nativeRows, index) {
         if (table !== commentTable) removeCommentColumn();
         commentTable = table;
         const description = headers[index];
-        if (!commentCells.has(description.nextElementSibling)) {
-            const heading = document.createElement("th");
-            heading.className = description.className;
+        let heading = description.nextElementSibling;
+        if (!commentCells.has(heading)) {
+            heading = description.cloneNode(false);
+            heading.removeAttribute("id");
             heading.classList.remove("mat-column-state_descr", "cdk-column-state_descr");
             heading.classList.add("wmsplus-comment");
             heading.setAttribute("scope", "col");
@@ -106,15 +114,17 @@
             description.after(heading);
             commentCells.add(heading);
         }
+        if (heading.style.top !== description.style.top) heading.style.top = description.style.top;
+        if (heading.style.zIndex !== description.style.zIndex) heading.style.zIndex = description.style.zIndex;
         nativeRows.forEach(({ row }) => {
             const cells = [...row.cells].filter((cell) => !commentCells.has(cell));
             if (cells.length === headers.length) {
                 if (commentCells.has(cells[index].nextElementSibling)) return;
                 const cell = document.createElement("td");
                 cell.className = cells[index].className;
+                copyTableScope(cells[index], cell);
                 cell.classList.remove("mat-column-state_descr", "cdk-column-state_descr");
                 cell.classList.add("wmsplus-comment");
-                cell.textContent = "—";
                 cells[index].after(cell);
                 commentCells.add(cell);
             } else if (cells.length === 1 && cells[0].colSpan === headers.length && !expandedCells.has(cells[0])) {
@@ -134,6 +144,18 @@
 
     function formatTimestamp(value) {
         return timestamp.format(value).replace(", ", " ").replace(/,(\d{3})$/, ":$1");
+    }
+
+    function putComment(cell, text) {
+        if (!text) return;
+        const content = document.createElement("span");
+        content.textContent = text.replace(/\s+/g, " ");
+        content.title = text;
+        Object.assign(content.style, {
+            display: "block", maxWidth: "min(20vw, 320px)", whiteSpace: "nowrap",
+            overflow: "hidden", textOverflow: "ellipsis",
+        });
+        cell.append(content);
     }
 
     function drawRows(body) {
@@ -157,18 +179,20 @@
             }));
         const addComment = existingCommentIndex === -1;
         if (addComment) addCommentColumn(table, headers, nativeRows, descriptionIndex);
-        if (previousRows.length === nativeRows.length
+        const firstNativeRow = nativeRows.find(({ date }) => Number.isFinite(corporateTime(date)))?.row;
+        const rowHeight = firstNativeRow?.getBoundingClientRect().height || 0;
+        if (previousRowHeight === rowHeight && previousRows.length === nativeRows.length
             && nativeRows.every(({ row, date }, i) => row === previousRows[i].row && date === previousRows[i].date)
             && inserted.size === events.length && [...inserted].every((row) => row.parentElement === body)) return true;
         removeRows();
         previousRows = nativeRows;
+        previousRowHeight = rowHeight;
 
         const timedRows = nativeRows.map(({ row, date }) => ({ row, at: corporateTime(date) }))
             .filter(({ at }) => Number.isFinite(at));
         const ascending = timedRows[0]?.at < timedRows.at(-1)?.at;
         const ordered = ascending ? [...events].reverse() : events;
         let next = 0;
-        const firstNativeRow = nativeRows.find(({ date }) => Number.isFinite(corporateTime(date)))?.row;
         const nativeCells = [...(firstNativeRow?.cells || [])].filter((cell) => !commentCells.has(cell));
         const typography = (element) => {
             if (!element) return {};
@@ -181,22 +205,28 @@
             while (next < timedRows.length && (ascending ? timedRows[next].at <= at : timedRows[next].at >= at)) next++;
             const row = body.insertRow(timedRows[next]?.row.sectionRowIndex ?? -1);
             row.className = firstNativeRow?.className || "";
+            row.classList.remove("expandable");
+            copyTableScope(firstNativeRow, row);
             row.dataset.wmsplusHistoryEvent = "true";
             row.style.backgroundColor = "#f4efff";
             Object.assign(row.style, rowFont);
+            if (rowHeight) row.style.height = rowHeight + "px";
             inserted.add(row);
             headers.forEach((_, index) => {
                 const cell = row.insertCell();
                 cell.className = nativeCells[index]?.className || "";
+                copyTableScope(nativeCells[index], cell);
                 Object.assign(cell.style, cellFonts[index]);
+                cell.style.whiteSpace = "nowrap";
                 if (index === dateIndex) cell.textContent = formatTimestamp(at);
                 if (index === statusIndex) {
                     const pill = document.createElement("span");
-                    pill.className = "wmsplus-status-pill";
+                    pill.className = "highlighting wmsplus-status-pill";
+                    copyTableScope(nativeCells[index], pill);
                     pill.textContent = "WMS+";
                     Object.assign(pill.style, {
-                        display: "inline-block", padding: "2px 8px", borderRadius: "10px",
-                        backgroundColor: "#e9e1ff", color: "#4b28be", fontWeight: "700", fontSize: "inherit",
+                        display: "inline", padding: "2px 8px", borderRadius: "10px",
+                        backgroundColor: "#e9e1ff", color: "#4b28be", fontWeight: "inherit", fontSize: "inherit",
                     });
                     cell.append(pill);
                 }
@@ -204,14 +234,15 @@
                 if (index === actorIdIndex) cell.textContent = actorId || "—";
                 if (index === actorNameIndex) cell.textContent = actorName || "—";
                 if (index === blockIndex) cell.textContent = warehouse || "—";
-                if (index === existingCommentIndex) cell.textContent = comment || "—";
+                if (index === existingCommentIndex) putComment(cell, comment);
                 if (index === descriptionIndex && addComment) {
                     const commentCell = row.insertCell();
                     commentCell.className = cell.className;
+                    copyTableScope(nativeCells[index], commentCell);
                     commentCell.classList.remove("mat-column-state_descr", "cdk-column-state_descr");
                     commentCell.classList.add("wmsplus-comment");
-                    Object.assign(commentCell.style, cellFonts[index], { whiteSpace: "pre-wrap", minWidth: "110px", maxWidth: "320px", overflowWrap: "anywhere" });
-                    commentCell.textContent = comment || "—";
+                    Object.assign(commentCell.style, cellFonts[index]);
+                    putComment(commentCell, comment);
                 }
             });
         });
@@ -283,7 +314,18 @@
             toggleLabel.style.fontSize = getComputedStyle(nativeText).fontSize;
             native.after(toggleLabel);
         } else if (!native && container && toggleLabel.parentElement !== container) {
+            toggleLabel.style.top = "";
             container.append(toggleLabel);
+        }
+        const nativeBox = native?.querySelector(".mdc-checkbox__background") || native?.querySelector("input");
+        if (nativeBox && toggle.isConnected) {
+            const reference = nativeBox.getBoundingClientRect();
+            const current = toggle.getBoundingClientRect();
+            const shift = reference.top + reference.height / 2 - current.top - current.height / 2;
+            if (reference.height && current.height && Math.abs(shift) > 0.5) {
+                const offset = parseFloat(toggleLabel.style.top) || 0;
+                toggleLabel.style.top = Math.round((offset + shift) * 2) / 2 + "px";
+            }
         }
     }
 
