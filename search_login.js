@@ -15,8 +15,10 @@
     const linkedShk = fragment.get("shk") || "";
     const historyRequestId = fragment.get("wmsHistory") || "";
     const embeddedHistory = window.parent !== window && /^[0-9a-f-]{36}$/i.test(historyRequestId);
+    const special = fragment.get("wmsSpecial");
     const searchPage = "search.html" + (/^[0-9]{6,32}$/.test(linkedShk)
-        ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "") : "");
+        ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "")
+            + (["two", "empty"].includes(special) ? "&wmsSpecial=" + special : "") : "");
 
     if (embeddedHistory && /^[0-9]{6,32}$/.test(linkedShk)) {
         const corporateOrigin = "https://wms.wbwh.tech";

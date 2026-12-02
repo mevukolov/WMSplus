@@ -11,6 +11,7 @@
     <!-- Needed by print-tspl.js's qr-as-bitmap rendering (qrModuleMatrixFor)
          for no_shk_zone.js's shelf/box label printing. -->
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <link rel="stylesheet" href="special-info.css?v=20261202">
     <style>
         html, body { overflow: hidden; }
         .btn { transition: transform .16s cubic-bezier(.34,1.56,.64,1), box-shadow .16s ease, background-color .12s ease; }
@@ -1650,13 +1651,6 @@
         .task-tag-pill { border: 0; border-radius: 999px; background: #f1f5f9; color: #334155; padding: 7px 10px; font-size: 12px; font-weight: 900; cursor: copy; }
         .task-tag-pill.special { background: #fff7ed; color: #9a3412; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(249,115,22,.22); }
         .task-tag-pill:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm); }
-        .special-info-list { display: grid; gap: 12px; margin-top: 14px; }
-        .special-info-card { border: 1px solid #fed7aa; border-radius: 18px; background: #fff7ed; padding: 14px; }
-        .special-info-line { width: 100%; display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; border: 0; border-bottom: 1px solid rgba(251,146,60,.18); background: transparent; padding: 8px 0; text-align: left; cursor: copy; }
-        .special-info-line span { color: #9a3412; font-size: 12px; font-weight: 900; }
-        .special-info-line strong { color: #242038; overflow-wrap: anywhere; }
-        .special-info-link { display: inline-flex; margin-top: 12px; border-radius: 12px; background: #ea580c; color: #fff; padding: 10px 12px; font-weight: 900; text-decoration: none; }
-        .special-info-muted { margin-top: 12px; color: #9a3412; font-size: 13px; font-weight: 800; }
         #noShkMatchModal { z-index: 4460; }
         #noShkRejectConfirmModal { z-index: 4470; }
         #noShkStickerPromptModal { z-index: 4480; }
@@ -4076,7 +4070,8 @@
 
 <script src="ui.js"></script>
 <script src="task-verdicts.js"></script>
-<script src="tasks.js?v=20261202-review-loading"></script>
+<script src="special-info.js?v=20261202"></script>
+<script src="tasks.js?v=20261202-shared-special-info"></script>
 <script src="print-tspl.js"></script>
 <script src="no_shk_zone.js"></script>
 <script src="intake_search.js"></script>

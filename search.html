@@ -6,11 +6,19 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
 
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="special-info.css?v=20261202" />
     <link rel="icon" href="https://raw.githubusercontent.com/mevukolov/WMSplus/refs/heads/main/icons/wms_icon.ico" type="image/x-icon" />
 
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="search.js?v=20261202-wms-history-actors" defer></script>
+    <script src="special-info.js?v=20261202" defer></script>
+    <script src="search.js?v=20261202-wms-history-details" defer></script>
     <style>
+        .search-special-card { width: min(560px, 100%); max-height: 92vh; overflow: auto; padding: 18px; border-radius: 20px; background: #fff; }
+        .search-special-card .work-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+        .search-special-card .work-title { margin: 0; color: #242038; font-size: 24px; }
+        .search-special-card .work-subtitle { margin: 5px 0 0; color: #64748b; font-size: 13px; }
+        .search-special-card .special-info-close { flex: 0 0 36px; height: 36px; color: #242038; border: 0; border-radius: 11px; background: #eee8ff; cursor: pointer; }
+        #searchSpecialNotice { color: #64748b; font-size: 13px; }
         /* Fully standalone -- no ui.js, no shared header/sidebar, no `pages`
            entry. Its own login (search_login.html) and its own real-session
            guard (top of search.js), independent of the main app's
@@ -478,5 +486,11 @@
     </div>
 </section>
 
+<section id="searchSpecialModal" class="search-detail-modal" role="dialog" aria-label="Детали фиксации" aria-hidden="true">
+    <div class="search-special-card">
+        <div id="searchSpecialCard"></div>
+        <div id="searchSpecialNotice" role="status"></div>
+    </div>
+</section>
 </body>
 </html>

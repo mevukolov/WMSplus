@@ -62,6 +62,7 @@ globalThis.wmsPlusShowSearchOverlay = function (url, onFrameLoad, options = {}) 
     });
     const frame = document.createElement("iframe");
     frame.title = "Поиск WMS+";
+    if (options.clipboardWrite) frame.allow = "clipboard-write";
     frame.referrerPolicy = "no-referrer";
     frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox";
     if (onFrameLoad) frame.addEventListener("load", () => onFrameLoad(frame));

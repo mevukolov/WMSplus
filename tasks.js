@@ -11309,29 +11309,12 @@
     function renderSpecialInfoModal(title, infos, subtitle) {
         const target = $("specialInfoWrap");
         if (!target) return;
-        const cards = (infos || []).length ? infos.map((info) => {
-            const lines = [
-                ["Тип", info.tag_name],
-                ["ШК в задаче", info.matched_shk || "-"],
-                ["Второй ШК", info.second_shk || "-"],
-                ["Дата события", info.created_at ? formatRuDateTime(info.created_at) : "-"],
-                ["Склад", info.wh_id || "-"],
-            ];
-            return "<article class='special-info-card'>"
-                + lines.map((line) => "<button type='button' class='special-info-line copyable' data-copy-value='" + escapeHtml(line[1]) + "' title='Нажми, чтобы скопировать'><span>" + escapeHtml(line[0]) + "</span><strong>" + escapeHtml(line[1]) + "</strong></button>").join("")
-                + (info.media ? "<a class='special-info-link' href='" + escapeHtml(info.media) + "' target='_blank' rel='noopener'>Открыть ссылку/материал</a>" : "<div class='special-info-muted'>Ссылка не указана</div>")
-                + "</article>";
-        }).join("") : "<div class='empty-state'>Детали по этому тегу не найдены. Для старых задач может понадобиться повторная выгрузка, чтобы WMS+ записал детали в payload.</div>";
-        target.innerHTML = "<div class='work-head'><div><h3 class='work-title'>" + escapeHtml(title) + "</h3><p class='work-subtitle'>" + escapeHtml(subtitle || "Детали из базы 2ШК/ПУ.") + "</p></div><button id='closeSpecialInfo' class='btn btn-square' type='button' aria-label='Закрыть'>×</button></div>"
-            + "<div class='special-info-list'>" + cards + "</div>";
-        $("closeSpecialInfo").addEventListener("click", closeSpecialInfoModal);
-        target.querySelectorAll("[data-copy-value]").forEach((field) => {
-            field.addEventListener("click", async () => {
-                const text = field.dataset.copyValue || "";
-                if (!text || text === "-") return;
-                const copied = await copyText(text);
-                toast(copied ? "Скопировано." : "Браузер заблокировал копирование.", copied ? "success" : "error");
-            });
+        window.WmsSpecialInfo.render(target, {
+            title, infos, subtitle,
+            formatDateTime: formatRuDateTime,
+            onClose: closeSpecialInfoModal,
+            copyText,
+            onCopyResult: (copied) => toast(copied ? "Скопировано." : "Браузер заблокировал копирование.", copied ? "success" : "error"),
         });
         setFlowModalOpen("specialInfoModal", true);
     }

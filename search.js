@@ -19,7 +19,11 @@
     const linkedShk = /^[0-9]{6,32}$/.test(fragmentShk) ? fragmentShk : "";
     const historyRequestId = fragment.get("wmsHistory") || "";
     const embeddedHistory = linkedShk && window.parent !== window && /^[0-9a-f-]{36}$/i.test(historyRequestId);
-    const linkedFragment = linkedShk ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "") : "";
+    const specialType = ({ two: "Два ШК", empty: "Пустая упаковка" })[fragment.get("wmsSpecial")];
+    const linkedSpecial = linkedShk && typeof specialType === "string";
+    const linkedFragment = linkedShk ? "#shk=" + linkedShk
+        + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "")
+        + (linkedSpecial ? "&wmsSpecial=" + fragment.get("wmsSpecial") : "") : "";
 
     async function checkSearchSession() {
         if (!supabaseClient) return false;
@@ -61,7 +65,9 @@
                     return;
                 }
                 respond({
-                    events: data.map(({ at, label, actor_id, actor_name }) => ({ at, label, actor_id, actor_name })),
+                    events: data.map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type }) => ({
+                        at, label, actor_id, actor_name, comment, warehouse, incident_type,
+                    })),
                 });
             } catch {
                 respond({ status: "unavailable" });
@@ -127,6 +133,48 @@
         const d = new Date(value);
         if (Number.isNaN(d.getTime())) return "-";
         return d.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+    }
+
+    async function showLinkedSpecial() {
+        const modal = $("searchSpecialModal");
+        const card = $("searchSpecialCard");
+        const notice = $("searchSpecialNotice");
+        modal.classList.add("active");
+        modal.setAttribute("aria-hidden", "false");
+        notice.textContent = "Загружаем фиксации…";
+        const close = () => {
+            modal.classList.remove("active");
+            modal.setAttribute("aria-hidden", "true");
+            if (window.parent !== window) window.parent.postMessage({ type: "wmsplus-close-special" }, "https://wms.wbwh.tech");
+            else {
+                window.history.replaceState(null, "", "#shk=" + linkedShk);
+                void runSearch();
+            }
+        };
+        modal.addEventListener("click", (event) => { if (event.target === modal) close(); });
+        document.addEventListener("keydown", (event) => { if (event.key === "Escape") close(); });
+        let rows = [];
+        try {
+            const { data, error } = await supabaseClient.rpc("wms_embedded_item_history", { p_shk: linkedShk });
+            if (error) throw error;
+            rows = (data || []).filter((row) => row.incident_type === specialType);
+            notice.textContent = "";
+        } catch {
+            notice.textContent = "Не удалось загрузить фиксации.";
+        }
+        window.WmsSpecialInfo.render(card, {
+            title: specialType,
+            infos: rows.map((row) => ({
+                tag_name: row.incident_type, matched_shk: linkedShk, second_shk: row.other_shk,
+                created_at: row.at, wh_id: row.warehouse || row.wh_id, media: row.media, media2: row.media2,
+            })),
+            formatDateTime,
+            onClose: close,
+            copyText: async (value) => {
+                try { await navigator.clipboard.writeText(value); return true; } catch { return false; }
+            },
+            onCopyResult: (copied) => { notice.textContent = copied ? "Скопировано." : "Не удалось скопировать."; },
+        });
     }
 
     // ---- state ----
@@ -632,7 +680,8 @@
         }
         void searchSession.then((available) => {
             if (available === false) setStatus("Не удалось проверить вход в WMS+. Откройте поиск в отдельной вкладке.", true);
-            if (available && linkedShk && !embeddedHistory && searchInput?.value === linkedShk) void runSearch();
+            if (available && linkedSpecial) void showLinkedSpecial();
+            else if (available && linkedShk && !embeddedHistory && searchInput?.value === linkedShk) void runSearch();
         });
 
         const filterToggleBtn = $("filterToggleBtn");

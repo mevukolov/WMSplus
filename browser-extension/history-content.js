@@ -9,8 +9,14 @@
         hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3,
     });
     const inserted = new Set();
+    const commentCells = new Set();
+    const expandedCells = new Map();
+    const incidentTypes = new Map([["Два ШК", "two"], ["Пустая упаковка", "empty"]]);
     let active;
     let request;
+    let specialOverlay;
+    let commentTable;
+    let enabled = true;
     let events = [];
     let previousRows = [];
     let refreshFrame = 0;
@@ -20,9 +26,9 @@
     const style = new CSSStyleSheet();
     style.replaceSync(`
         :host { display: block; margin: 8px 0; font: 14px/1.35 system-ui, sans-serif; }
+        :host([hidden]) { display: none; }
         div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-        button { padding: 6px 12px; color: #fff; background: #5934df; border: 0; border-radius: 8px; font: inherit; cursor: pointer; }
-        a { color: #5330cc; font-weight: 650; }
+        button { padding: 4px 10px; color: #9a3412; background: #ffedd5; border: 1px solid #fed7aa; border-radius: 999px; font: inherit; font-weight: 700; cursor: pointer; }
         span { color: #525268; }
         ol { max-height: min(28vh, 240px); overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
         li { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0; padding: 6px 10px; border-radius: 6px; color: #242038; background: #f4efff; }
@@ -30,20 +36,31 @@
     `);
     shadow.adoptedStyleSheets = [style];
     const bar = document.createElement("div");
-    const reload = document.createElement("button");
-    reload.type = "button";
-    reload.textContent = "Загрузить события WMS+";
-    const details = document.createElement("a");
-    details.textContent = "Детали в WMS+";
-    details.target = "_blank";
-    details.rel = "noopener noreferrer";
+    const pills = document.createElement("div");
     const status = document.createElement("span");
     status.setAttribute("role", "status");
-    bar.append(reload, details, status);
+    bar.append(pills, status);
     const fallback = document.createElement("ol");
     fallback.setAttribute("aria-label", "События WMS+");
     fallback.hidden = true;
     shadow.append(bar, fallback);
+    controls.hidden = true;
+
+    const toggleLabel = document.createElement("label");
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.checked = true;
+    const toggleText = document.createElement("span");
+    toggleText.textContent = "Движение товара WMS+";
+    toggleLabel.append(toggle, toggleText);
+    Object.assign(toggleLabel.style, {
+        display: "inline-flex", alignItems: "center", gap: "8px", paddingInline: "8px",
+        cursor: "pointer", whiteSpace: "nowrap",
+    });
+    Object.assign(toggle.style, {
+        width: "18px", height: "18px", margin: "0", accentColor: "var(--mat-sys-primary, #d40073)",
+        cursor: "pointer",
+    });
 
     function readProduct() {
         if (!onHistoryPage()) return null;
@@ -67,6 +84,47 @@
         previousRows = [];
     }
 
+    function removeCommentColumn() {
+        commentCells.forEach((cell) => cell.remove());
+        commentCells.clear();
+        expandedCells.forEach((colSpan, cell) => { cell.colSpan = colSpan; });
+        expandedCells.clear();
+        commentTable = null;
+    }
+
+    function addCommentColumn(table, headers, nativeRows, index) {
+        if (table !== commentTable) removeCommentColumn();
+        commentTable = table;
+        const description = headers[index];
+        if (!commentCells.has(description.nextElementSibling)) {
+            const heading = document.createElement("th");
+            heading.className = description.className;
+            heading.classList.remove("mat-column-state_descr", "cdk-column-state_descr");
+            heading.classList.add("wmsplus-comment");
+            heading.setAttribute("scope", "col");
+            heading.textContent = "Комментарий";
+            description.after(heading);
+            commentCells.add(heading);
+        }
+        nativeRows.forEach(({ row }) => {
+            const cells = [...row.cells].filter((cell) => !commentCells.has(cell));
+            if (cells.length === headers.length) {
+                if (commentCells.has(cells[index].nextElementSibling)) return;
+                const cell = document.createElement("td");
+                cell.className = cells[index].className;
+                cell.classList.remove("mat-column-state_descr", "cdk-column-state_descr");
+                cell.classList.add("wmsplus-comment");
+                cell.textContent = "—";
+                cells[index].after(cell);
+                commentCells.add(cell);
+            } else if (cells.length === 1 && cells[0].colSpan === headers.length && !expandedCells.has(cells[0])) {
+                expandedCells.set(cells[0], cells[0].colSpan);
+                cells[0].colSpan += 1;
+            }
+        });
+        commentCells.forEach((cell) => { if (!cell.isConnected) commentCells.delete(cell); });
+    }
+
     function corporateTime(value) {
         const match = value?.trim().match(/^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2}):(\d{2})(?:[:.](\d{3}))?/);
         if (!match) return NaN;
@@ -79,20 +137,26 @@
     }
 
     function drawRows(body) {
-        if (!body || !events.length) return false;
+        if (!body) return false;
         const viewport = body.closest("wh-scroll-container") || body;
         if (!viewport.clientHeight || !viewport.clientWidth || !body.getClientRects().length
             || getComputedStyle(body).visibility !== "visible") return false;
         const table = body.parentElement;
-        const headers = [...(table.tHead?.rows[0]?.cells || [])];
+        const headers = [...(table.tHead?.rows[0]?.cells || [])].filter((cell) => !commentCells.has(cell));
         const dateIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-dt"));
         const statusIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-state_id"));
         const descriptionIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-state_descr"));
         const actorIdIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-state_employee_id"));
         const actorNameIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-state_employee_name"));
+        const blockIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-wh_id"));
+        const existingCommentIndex = headers.findIndex((cell) => cell.textContent.trim() === "Комментарий");
         if ([dateIndex, statusIndex, descriptionIndex].includes(-1)) return false;
         const nativeRows = [...body.rows].filter((row) => !inserted.has(row))
-            .map((row) => ({ row, date: row.cells[dateIndex]?.textContent }));
+            .map((row) => ({
+                row, date: [...row.cells].filter((cell) => !commentCells.has(cell))[dateIndex]?.textContent,
+            }));
+        const addComment = existingCommentIndex === -1;
+        if (addComment) addCommentColumn(table, headers, nativeRows, descriptionIndex);
         if (previousRows.length === nativeRows.length
             && nativeRows.every(({ row, date }, i) => row === previousRows[i].row && date === previousRows[i].date)
             && inserted.size === events.length && [...inserted].every((row) => row.parentElement === body)) return true;
@@ -104,18 +168,27 @@
         const ascending = timedRows[0]?.at < timedRows.at(-1)?.at;
         const ordered = ascending ? [...events].reverse() : events;
         let next = 0;
-        const firstNativeRow = nativeRows[0]?.row;
-        const cellClasses = firstNativeRow ? [...firstNativeRow.cells].map((cell) => cell.className) : [];
-        ordered.forEach(({ at, label, actorId, actorName }) => {
+        const firstNativeRow = nativeRows.find(({ date }) => Number.isFinite(corporateTime(date)))?.row;
+        const nativeCells = [...(firstNativeRow?.cells || [])].filter((cell) => !commentCells.has(cell));
+        const typography = (element) => {
+            if (!element) return {};
+            const { fontSize, fontFamily, lineHeight } = getComputedStyle(element);
+            return { fontSize, fontFamily, lineHeight };
+        };
+        const rowFont = typography(firstNativeRow);
+        const cellFonts = nativeCells.map(typography);
+        ordered.forEach(({ at, label, actorId, actorName, comment, warehouse }) => {
             while (next < timedRows.length && (ascending ? timedRows[next].at <= at : timedRows[next].at >= at)) next++;
             const row = body.insertRow(timedRows[next]?.row.sectionRowIndex ?? -1);
             row.className = firstNativeRow?.className || "";
             row.dataset.wmsplusHistoryEvent = "true";
             row.style.backgroundColor = "#f4efff";
+            Object.assign(row.style, rowFont);
             inserted.add(row);
             headers.forEach((_, index) => {
                 const cell = row.insertCell();
-                cell.className = cellClasses[index] || "";
+                cell.className = nativeCells[index]?.className || "";
+                Object.assign(cell.style, cellFonts[index]);
                 if (index === dateIndex) cell.textContent = formatTimestamp(at);
                 if (index === statusIndex) {
                     const pill = document.createElement("span");
@@ -123,43 +196,106 @@
                     pill.textContent = "WMS+";
                     Object.assign(pill.style, {
                         display: "inline-block", padding: "2px 8px", borderRadius: "10px",
-                        backgroundColor: "#e9e1ff", color: "#4b28be", fontWeight: "700",
+                        backgroundColor: "#e9e1ff", color: "#4b28be", fontWeight: "700", fontSize: "inherit",
                     });
                     cell.append(pill);
                 }
                 if (index === descriptionIndex) cell.textContent = label;
                 if (index === actorIdIndex) cell.textContent = actorId || "—";
                 if (index === actorNameIndex) cell.textContent = actorName || "—";
+                if (index === blockIndex) cell.textContent = warehouse || "—";
+                if (index === existingCommentIndex) cell.textContent = comment || "—";
+                if (index === descriptionIndex && addComment) {
+                    const commentCell = row.insertCell();
+                    commentCell.className = cell.className;
+                    commentCell.classList.remove("mat-column-state_descr", "cdk-column-state_descr");
+                    commentCell.classList.add("wmsplus-comment");
+                    Object.assign(commentCell.style, cellFonts[index], { whiteSpace: "pre-wrap", minWidth: "110px", maxWidth: "320px", overflowWrap: "anywhere" });
+                    commentCell.textContent = comment || "—";
+                }
             });
         });
         return true;
     }
 
     function drawFallback() {
-        fallback.replaceChildren(...events.map(({ at, label, actorId, actorName }) => {
+        fallback.replaceChildren(...events.map(({ at, label, actorId, actorName, comment, warehouse }) => {
             const item = document.createElement("li");
             const time = document.createElement("time");
             time.dateTime = new Date(at).toISOString();
             time.textContent = formatTimestamp(at);
-            item.append(time, ["WMS+", label, actorName, actorId && "ID " + actorId].filter(Boolean).join(" · "));
+            item.append(time, ["WMS+", label, warehouse, actorName, actorId && "ID " + actorId, comment].filter(Boolean).join(" · "));
             return item;
         }));
     }
 
+    function showSpecial(type) {
+        specialOverlay?.close();
+        const url = searchPage + "#shk=" + active.shk + "&wmsSpecial=" + incidentTypes.get(type);
+        specialOverlay = globalThis.wmsPlusShowSearchOverlay(url, null, {
+            id: "wmsplus-extension-special",
+            clipboardWrite: true,
+            onDismiss: () => { specialOverlay = null; },
+        });
+    }
+
+    function drawPills() {
+        const types = new Set(events.map((event) => event.incidentType));
+        pills.replaceChildren(...[...incidentTypes.keys()].filter((type) => types.has(type)).map((type) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = type;
+            button.addEventListener("click", () => showSpecial(type));
+            return button;
+        }));
+    }
+
+    function updateControls() {
+        const hidden = !enabled || !(pills.childElementCount || status.textContent || !fallback.hidden);
+        if (controls.hidden !== hidden) controls.hidden = hidden;
+    }
+
+    function clearHistory() {
+        closeRequest();
+        specialOverlay?.close();
+        specialOverlay = null;
+        events = [];
+        removeRows();
+        removeCommentColumn();
+        pills.replaceChildren();
+        fallback.replaceChildren();
+        fallback.hidden = true;
+        status.textContent = "";
+        updateControls();
+    }
+
+    function placeToggle() {
+        if (!onHistoryPage()) {
+            toggleLabel.remove();
+            return;
+        }
+        const navigation = document.querySelector("app-goods-status-navigation");
+        const native = [...(navigation?.querySelectorAll("mat-checkbox") || [])]
+            .find((checkbox) => checkbox.textContent.trim() === "Движение товара в таре");
+        const container = navigation?.querySelector(".buttons");
+        if (native && native.nextElementSibling !== toggleLabel) {
+            const nativeText = native.querySelector(".mdc-label") || native;
+            toggleLabel.style.fontSize = getComputedStyle(nativeText).fontSize;
+            native.after(toggleLabel);
+        } else if (!native && container && toggleLabel.parentElement !== container) {
+            container.append(toggleLabel);
+        }
+    }
+
     function reconcile() {
         refreshFrame = 0;
+        placeToggle();
         const product = readProduct();
         if (!product && !active) return;
         const changed = product?.shk !== active?.shk;
         if (changed) {
-            closeRequest();
+            clearHistory();
             active = product;
-            events = [];
-            removeRows();
-            fallback.replaceChildren();
-            fallback.hidden = true;
-            status.textContent = "";
-            reload.textContent = "Загрузить события WMS+";
             if (!product) {
                 controls.remove();
                 return;
@@ -168,10 +304,11 @@
         // The corporate history grid has two rows: title and scroll viewport.
         // Keep the extension inside the title so the viewport stays in 1fr.
         if (controls.parentElement !== product.title) product.title.append(controls);
-        details.href = searchPage + "#shk=" + product.shk;
+        if (!enabled) return;
         if (changed) loadHistory();
         const inline = drawRows(product.body);
         fallback.hidden = inline || !events.length;
+        updateControls();
     }
 
     function closeRequest() {
@@ -181,36 +318,43 @@
         request = null;
     }
 
-    function loadHistory(interactive = false) {
-        if (!active) return;
+    function loadHistory() {
+        if (!active || !enabled) return;
         closeRequest();
         const shk = active.shk;
         const requestId = crypto.randomUUID();
-        const url = details.href + "&wmsHistory=" + requestId;
-        status.textContent = "Загружаем события WMS+…";
+        const url = searchPage + "#shk=" + shk + "&wmsHistory=" + requestId;
         const overlay = globalThis.wmsPlusShowSearchOverlay(url, (frame) => {
             if (request?.requestId === requestId) {
                 frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk }, searchOrigin);
             }
         }, {
             id: "wmsplus-extension-history-auth",
-            hidden: !interactive,
+            hidden: true,
             onDismiss: () => {
                 if (request?.requestId !== requestId) return;
                 closeRequest();
-                status.textContent = events.length ? "Событий WMS+ · " + events.length : "Нажмите кнопку, чтобы загрузить события WMS+.";
+                status.textContent = "Для входа переключите «Движение товара WMS+».";
+                updateControls();
             },
         });
         const timeout = setTimeout(() => {
             if (request?.requestId !== requestId) return;
             closeRequest();
-            status.textContent = "Не удалось загрузить события WMS+. Попробуйте ещё раз.";
+            status.textContent = "Не удалось загрузить WMS+. Выключите и включите движение WMS+.";
+            updateControls();
         }, 15000);
         request = { requestId, shk, overlay, timeout };
     }
 
     window.addEventListener("message", (event) => {
-        if (!request || event.origin !== searchOrigin || event.source !== request.overlay.frame.contentWindow) return;
+        if (event.origin !== searchOrigin) return;
+        if (specialOverlay && event.source === specialOverlay.frame.contentWindow && event.data?.type === "wmsplus-close-special") {
+            specialOverlay.close();
+            specialOverlay = null;
+            return;
+        }
+        if (!request || event.source !== request.overlay.frame.contentWindow) return;
         const message = event.data;
         if (message?.type !== "wmsplus-history-response" || message.requestId !== request.requestId
             || message.shk !== request.shk || message.shk !== readProduct()?.shk) return;
@@ -218,6 +362,7 @@
             clearTimeout(request.timeout);
             request.overlay.show();
             status.textContent = "Войдите в WMS+, чтобы загрузить историю.";
+            updateControls();
             return;
         }
         if (!Array.isArray(message.events)) {
@@ -225,36 +370,56 @@
             status.textContent = message.status === "forbidden"
                 ? "Для истории нужен доступ к «Задачам ОПП» в WMS+."
                 : "Не удалось загрузить события WMS+.";
+            updateControls();
             return;
         }
         events = message.events.slice(0, 100)
             .filter((entry) => typeof entry?.at === "string" && typeof entry.label === "string" && entry.label.length <= 160)
-            .map(({ at, label, actor_id, actor_name }) => ({
+            .map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type }) => ({
                 at: Date.parse(at),
                 label,
                 actorId: typeof actor_id === "string" && /^\d{1,32}$/.test(actor_id) ? actor_id : "",
                 actorName: typeof actor_name === "string" ? actor_name.slice(0, 160).trim() : "",
+                comment: typeof comment === "string" ? comment.slice(0, 2000).trim() : "",
+                warehouse: typeof warehouse === "string" ? warehouse.slice(0, 160).trim() : "",
+                incidentType: incidentTypes.has(incident_type) ? incident_type : "",
             }))
             .filter(({ at }) => Number.isFinite(at))
             .sort((a, b) => b.at - a.at);
         closeRequest();
         removeRows();
+        status.textContent = "";
+        drawPills();
         drawFallback();
         reconcile();
-        status.textContent = events.length ? "Событий WMS+ · " + events.length : "По этому ШК событий WMS+ нет.";
-        reload.textContent = "Обновить события WMS+";
     });
 
-    reload.addEventListener("click", () => loadHistory(true));
+    const preference = "wmsplusHistoryEnabled";
+    toggle.addEventListener("change", () => {
+        enabled = toggle.checked;
+        void chrome.storage.local.set({ [preference]: enabled }).catch(console.error);
+        if (!enabled) clearHistory();
+        else {
+            const sameProduct = active?.shk === readProduct()?.shk;
+            reconcile();
+            if (sameProduct) loadHistory();
+        }
+    });
     const scheduleReconcile = () => {
         if (!refreshFrame && (active || onHistoryPage())) refreshFrame = requestAnimationFrame(reconcile);
     };
-    const observer = new MutationObserver(scheduleReconcile);
-    observer.observe(document.body, {
-        childList: true, subtree: true, characterData: true, attributes: true,
-        attributeFilter: ["class", "style", "hidden"],
-    });
-    window.addEventListener("resize", scheduleReconcile);
-    window.addEventListener("popstate", scheduleReconcile);
-    reconcile();
+    async function init() {
+        const saved = await chrome.storage.local.get(preference).catch(() => ({}));
+        enabled = saved[preference] !== false;
+        toggle.checked = enabled;
+        const observer = new MutationObserver(scheduleReconcile);
+        observer.observe(document.body, {
+            childList: true, subtree: true, characterData: true, attributes: true,
+            attributeFilter: ["class", "style", "hidden"],
+        });
+        window.addEventListener("resize", scheduleReconcile);
+        window.addEventListener("popstate", scheduleReconcile);
+        reconcile();
+    }
+    void init();
 })();
