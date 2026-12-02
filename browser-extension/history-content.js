@@ -1,0 +1,184 @@
+(() => {
+    const corporateOrigin = "https://wms.wbwh.tech";
+    const searchOrigin = "https://mevukolov.github.io";
+    const searchPage = searchOrigin + "/WMSplus/search.html";
+    if (location.origin !== corporateOrigin || !/^\/goods\/status\/history\/?$/.test(location.pathname)) return;
+    if (globalThis.wmsPlusReloadItemHistory) {
+        globalThis.wmsPlusReloadItemHistory();
+        return;
+    }
+
+    const timestamp = new Intl.DateTimeFormat("ru-RU", {
+        timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3,
+    });
+    const inserted = new Set();
+    let active;
+    let request;
+    let events = [];
+    let previousRows = [];
+    let refreshFrame = 0;
+
+    const controls = document.createElement("div");
+    const shadow = controls.attachShadow({ mode: "closed" });
+    const style = new CSSStyleSheet();
+    style.replaceSync(`
+        :host { display: block; margin: 8px 0; font: 14px/1.35 system-ui, sans-serif; }
+        div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+        button { padding: 6px 12px; color: #fff; background: #5934df; border: 0; border-radius: 8px; font: inherit; cursor: pointer; }
+        a { color: #5330cc; font-weight: 650; }
+        span { color: #525268; }
+    `);
+    shadow.adoptedStyleSheets = [style];
+    const bar = document.createElement("div");
+    const reload = document.createElement("button");
+    reload.type = "button";
+    reload.textContent = "Загрузить события WMS+";
+    const details = document.createElement("a");
+    details.textContent = "Детали в WMS+";
+    details.target = "_blank";
+    details.rel = "noopener noreferrer";
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    bar.append(reload, details, status);
+    shadow.append(bar);
+
+    function readProduct() {
+        if (!/^\/goods\/status\/history\/?$/.test(location.pathname)) return null;
+        const view = document.querySelector("app-goods-history");
+        const title = view?.querySelector("app-goods-title");
+        if (!title) return null;
+        const identifier = [...title.querySelectorAll(":scope > span")]
+            .map((item) => item.textContent.trim().match(/^Идентификатор товара\s+(\d{6,32})$/))
+            .find(Boolean);
+        const body = view.querySelector("table tbody");
+        return identifier ? { title, shk: identifier[1], body } : null;
+    }
+
+    function removeRows() {
+        inserted.forEach((row) => row.remove());
+        inserted.clear();
+        previousRows = [];
+    }
+
+    function corporateTime(value) {
+        const match = value?.trim().match(/^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2}):(\d{2})(?:[:.](\d{3}))?/);
+        if (!match) return NaN;
+        const [, day, month, year, hour, minute, second, ms = "000"] = match;
+        return Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}.${ms}+03:00`);
+    }
+
+    function drawRows(body, force = false) {
+        if (!body || !events.length) return;
+        const table = body.parentElement;
+        const headers = [...(table.tHead?.rows[0]?.cells || [])];
+        const dateIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-dt"));
+        const statusIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-state_id"));
+        const descriptionIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-state_descr"));
+        if ([dateIndex, statusIndex, descriptionIndex].includes(-1)) return;
+        const nativeRows = [...body.rows].filter((row) => !inserted.has(row))
+            .map((row) => ({ row, date: row.cells[dateIndex]?.textContent }));
+        if (!force && previousRows.length === nativeRows.length
+            && nativeRows.every(({ row, date }, i) => row === previousRows[i].row && date === previousRows[i].date)
+            && inserted.size === events.length && [...inserted].every((row) => row.parentElement === body)) return;
+        removeRows();
+        previousRows = nativeRows;
+
+        const timedRows = nativeRows.map(({ row, date }) => ({ row, at: corporateTime(date) }))
+            .filter(({ at }) => Number.isFinite(at));
+        const ascending = timedRows[0]?.at < timedRows.at(-1)?.at;
+        const ordered = ascending ? [...events].reverse() : events;
+        let next = 0;
+        const firstNativeRow = nativeRows[0]?.row;
+        const cellClasses = firstNativeRow ? [...firstNativeRow.cells].map((cell) => cell.className) : [];
+        ordered.forEach(({ at, label }) => {
+            while (next < timedRows.length && (ascending ? timedRows[next].at <= at : timedRows[next].at >= at)) next++;
+            const row = body.insertRow(timedRows[next]?.row.sectionRowIndex ?? -1);
+            row.className = firstNativeRow?.className || "";
+            row.dataset.wmsplusHistoryEvent = "true";
+            row.style.backgroundColor = "#f4efff";
+            inserted.add(row);
+            headers.forEach((_, index) => {
+                const cell = row.insertCell();
+                cell.className = cellClasses[index] || "";
+                if (index === dateIndex) cell.textContent = timestamp.format(at).replace(", ", " ").replace(/,(\d{3})$/, ":$1");
+                if (index === statusIndex) {
+                    cell.textContent = "WMS+";
+                    cell.style.fontWeight = "700";
+                    cell.style.color = "#5634cb";
+                }
+                if (index === descriptionIndex) cell.textContent = label;
+            });
+        });
+    }
+
+    function reconcile() {
+        refreshFrame = 0;
+        const product = readProduct();
+        if (!product || product.shk !== active?.shk) {
+            request?.overlay.close();
+            request = null;
+            active = product;
+            events = [];
+            removeRows();
+            status.textContent = "";
+            reload.textContent = "Загрузить события WMS+";
+            if (!product) {
+                controls.remove();
+                return;
+            }
+        }
+        if (product.title.nextElementSibling !== controls) product.title.after(controls);
+        details.href = searchPage + "#shk=" + product.shk;
+        drawRows(product.body);
+    }
+
+    function loadHistory() {
+        reconcile();
+        if (!active) return;
+        const shk = active.shk;
+        const requestId = crypto.randomUUID();
+        const url = details.href + "&wmsHistory=" + requestId;
+        status.textContent = "Загружаем события. Войдите в WMS+, если потребуется.";
+        const overlay = globalThis.wmsPlusShowSearchOverlay(url, (frame) => {
+            if (request?.requestId === requestId) {
+                frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk }, searchOrigin);
+            }
+        });
+        request = { requestId, shk, overlay };
+    }
+
+    window.addEventListener("message", (event) => {
+        if (!request || event.origin !== searchOrigin || event.source !== request.overlay.frame.contentWindow) return;
+        const message = event.data;
+        if (message?.type !== "wmsplus-history-response" || message.requestId !== request.requestId
+            || message.shk !== request.shk || message.shk !== readProduct()?.shk) return;
+        if (!Array.isArray(message.events)) {
+            status.textContent = message.status === "forbidden"
+                ? "Для истории нужен доступ к «Задачам ОПП» в WMS+."
+                : "Не удалось загрузить события WMS+.";
+            return;
+        }
+        events = message.events.slice(0, 100)
+            .filter((entry) => typeof entry?.at === "string" && typeof entry.label === "string" && entry.label.length <= 160)
+            .map(({ at, label }) => ({ at: Date.parse(at), label }))
+            .filter(({ at }) => Number.isFinite(at))
+            .sort((a, b) => b.at - a.at);
+        request.overlay.close();
+        request = null;
+        removeRows();
+        drawRows(readProduct()?.body, true);
+        status.textContent = events.length ? "Событий WMS+ · " + events.length : "По этому ШК событий WMS+ нет.";
+        reload.textContent = "Обновить события WMS+";
+    });
+
+    reload.addEventListener("click", loadHistory);
+    const observer = new MutationObserver(() => {
+        if (!refreshFrame) refreshFrame = requestAnimationFrame(reconcile);
+    });
+    observer.observe(document.querySelector("app-goods-status") || document.body, {
+        childList: true, subtree: true, characterData: true,
+    });
+    globalThis.wmsPlusReloadItemHistory = loadHistory;
+    loadHistory();
+})();

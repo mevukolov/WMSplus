@@ -11,8 +11,12 @@
     const supabaseClient = (typeof supabase !== "undefined") ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
     const $ = (id) => document.getElementById(id);
-    const linkedShk = new URLSearchParams(window.location.hash.slice(1)).get("shk") || "";
-    const searchPage = "search.html" + (/^[0-9]{6,32}$/.test(linkedShk) ? "#shk=" + linkedShk : "");
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    const linkedShk = fragment.get("shk") || "";
+    const historyRequestId = fragment.get("wmsHistory") || "";
+    const embeddedHistory = window.parent !== window && /^[0-9a-f-]{36}$/i.test(historyRequestId);
+    const searchPage = "search.html" + (/^[0-9]{6,32}$/.test(linkedShk)
+        ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "") : "");
 
     document.addEventListener("DOMContentLoaded", () => {
         // Already have a live session? Skip straight past the form.

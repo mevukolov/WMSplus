@@ -14,8 +14,12 @@
         return supabaseClient;
     }
 
-    const fragmentShk = new URLSearchParams(window.location.hash.slice(1)).get("shk") || "";
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    const fragmentShk = fragment.get("shk") || "";
     const linkedShk = /^[0-9]{6,32}$/.test(fragmentShk) ? fragmentShk : "";
+    const historyRequestId = fragment.get("wmsHistory") || "";
+    const embeddedHistory = linkedShk && window.parent !== window && /^[0-9a-f-]{36}$/i.test(historyRequestId);
+    const linkedFragment = linkedShk ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "") : "";
 
     async function checkSearchSession() {
         if (!supabaseClient) return false;
@@ -24,11 +28,46 @@
             if (data?.session) return true;
             localStorage.removeItem("user");
         }
-        window.location.replace("search_login.html" + (linkedShk ? "#shk=" + linkedShk : ""));
+        window.location.replace("search_login.html" + linkedFragment);
         return null;
     }
 
     const searchSession = checkSearchSession().catch(() => false);
+
+    if (embeddedHistory) {
+        const corporateOrigin = "https://wms.wbwh.tech";
+        let accepted = false;
+        window.addEventListener("message", async (event) => {
+            if (accepted || event.origin !== corporateOrigin || event.source !== window.parent) return;
+            const request = event.data;
+            if (request?.type !== "wmsplus-history-request" || request.requestId !== historyRequestId || request.shk !== linkedShk) return;
+            accepted = true;
+            const respond = (result) => window.parent.postMessage({
+                type: "wmsplus-history-response",
+                requestId: historyRequestId,
+                shk: linkedShk,
+                ...result,
+            }, corporateOrigin);
+            try {
+                const session = await searchSession;
+                if (session === null) return;
+                if (!session) {
+                    respond({ status: "unavailable" });
+                    return;
+                }
+                const { data, error } = await supabaseClient.rpc("wms_embedded_item_history", { p_shk: linkedShk });
+                if (error || !Array.isArray(data)) {
+                    respond({ status: error?.code === "42501" ? "forbidden" : "unavailable" });
+                    return;
+                }
+                respond({
+                    events: data.map(({ at, label }) => ({ at, label })),
+                });
+            } catch {
+                respond({ status: "unavailable" });
+            }
+        });
+    }
 
     const $ = (id) => document.getElementById(id);
 
