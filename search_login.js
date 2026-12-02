@@ -11,12 +11,14 @@
     const supabaseClient = (typeof supabase !== "undefined") ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
     const $ = (id) => document.getElementById(id);
+    const linkedShk = new URLSearchParams(window.location.hash.slice(1)).get("shk") || "";
+    const searchPage = "search.html" + (/^[0-9]{6,32}$/.test(linkedShk) ? "#shk=" + linkedShk : "");
 
     document.addEventListener("DOMContentLoaded", () => {
         // Already have a live session? Skip straight past the form.
         if (localStorage.getItem("user") && supabaseClient) {
             supabaseClient.auth.getSession().then(({ data }) => {
-                if (data && data.session) window.location.href = "search.html";
+                if (data && data.session) window.location.replace(searchPage);
             });
         }
 
@@ -61,7 +63,7 @@
                     accesses: Array.isArray(data.accesses) ? data.accesses : (data.accesses ? [data.accesses] : []),
                 };
                 localStorage.setItem("user", JSON.stringify(userObj));
-                window.location.href = "search.html";
+                window.location.replace(searchPage);
             } catch (e) {
                 console.error("Login exception", e);
                 errorEl.textContent = "Ошибка сервера, попробуйте позже";

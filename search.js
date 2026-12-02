@@ -14,24 +14,21 @@
         return supabaseClient;
     }
 
-    // No cached localStorage.user is trusted on its own -- same reasoning
-    // as the main app's ui.js::checkUserAccess: a real Supabase Auth
-    // session is the only thing that actually proves a live login. Runs
-    // immediately (not on DOMContentLoaded) so a logged-out visitor never
-    // sees the page flash before bouncing to search_login.html.
-    (function guardAuth() {
-        if (!localStorage.getItem("user")) {
-            window.location.href = "search_login.html";
-            return;
+    const fragmentShk = new URLSearchParams(window.location.hash.slice(1)).get("shk") || "";
+    const linkedShk = /^[0-9]{6,32}$/.test(fragmentShk) ? fragmentShk : "";
+
+    async function checkSearchSession() {
+        if (!supabaseClient) return false;
+        if (localStorage.getItem("user")) {
+            const { data } = await supabaseClient.auth.getSession();
+            if (data?.session) return true;
+            localStorage.removeItem("user");
         }
-        if (!supabaseClient) return;
-        supabaseClient.auth.getSession().then(({ data }) => {
-            if (!data || !data.session) {
-                localStorage.removeItem("user");
-                window.location.href = "search_login.html";
-            }
-        });
-    })();
+        window.location.replace("search_login.html" + (linkedShk ? "#shk=" + linkedShk : ""));
+        return null;
+    }
+
+    const searchSession = checkSearchSession().catch(() => false);
 
     const $ = (id) => document.getElementById(id);
 
@@ -591,8 +588,13 @@
             searchInput.addEventListener("keydown", (event) => {
                 if (event.key === "Enter") { event.preventDefault(); void runSearch(); }
             });
-            setTimeout(() => searchInput.focus({ preventScroll: true }), 50);
+            if (linkedShk) searchInput.value = linkedShk;
+            else setTimeout(() => searchInput.focus({ preventScroll: true }), 50);
         }
+        void searchSession.then((available) => {
+            if (available === false) setStatus("Не удалось проверить вход в WMS+. Откройте поиск в отдельной вкладке.", true);
+            if (available && linkedShk && searchInput?.value === linkedShk) void runSearch();
+        });
 
         const filterToggleBtn = $("filterToggleBtn");
         if (filterToggleBtn) filterToggleBtn.addEventListener("click", () => toggleFilterPanel(!state.filterOpen));
