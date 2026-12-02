@@ -1,7 +1,8 @@
 (() => {
-    if (window.parent === window || new URLSearchParams(location.search).get("wmsEmbed") !== "opp") return;
+    const workspace = location.pathname.endsWith("/tasks-wms.html");
+    if (!workspace && (window.parent === window || new URLSearchParams(location.search).get("wmsEmbed") !== "opp")) return;
 
-    const loginUrl = "search_login.html#wmsPage=opp";
+    const loginUrl = workspace ? "search_login.html#wmsPage=opp-workspace" : "search_login.html#wmsPage=opp";
     const root = document.documentElement;
     root.classList.add("wms-opp-embed-pending");
     const notice = document.createElement("section");
@@ -54,8 +55,10 @@
         const user = { id: data.id, name: data.fio || "", accesses, user_wh_id: data.user_wh_id, wh_name: whName || "" };
         localStorage.setItem("user", JSON.stringify(user));
         saveCache("user_cache", user);
-        updateUserName(user.name);
-        updateHeaderWarehouseName(user.wh_name);
+        if (!workspace) {
+            updateUserName(user.name);
+            updateHeaderWarehouseName(user.wh_name);
+        }
         notice.remove();
         root.classList.remove("wms-opp-embed-pending");
         return user;

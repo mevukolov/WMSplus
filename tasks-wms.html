@@ -1,0 +1,13 @@
+---
+layout: null
+---
+{%- capture tasks_page -%}{%- include_relative tasks.html -%}{%- endcapture -%}
+{%- assign header_start = '<header class="header">' -%}
+{%- assign header_content = tasks_page | split: header_start | slice: 1, 1 | first | split: '</header>' | first -%}
+{%- capture tasks_header -%}{{ header_start }}{{ header_content }}</header>{%- endcapture -%}
+{%- assign workspace_style = '<style>body > .tasks-wrap { padding-top: 0; }</style></head>' -%}
+{{- tasks_page
+    | remove_first: tasks_header
+    | replace_first: '</head>', workspace_style
+    | replace_first: 'src="opp-embed.js?', 'src="opp-embed.js?workspace=1&amp;'
+-}}

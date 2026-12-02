@@ -15,9 +15,10 @@
     const linkedShk = fragment.get("shk") || "";
     const historyRequestId = fragment.get("wmsHistory") || "";
     const embeddedHistory = window.parent !== window && /^[0-9a-f-]{36}$/i.test(historyRequestId);
+    const oppWorkspace = fragment.get("wmsPage") === "opp-workspace";
     const embeddedOpp = window.parent !== window && fragment.get("wmsPage") === "opp";
     const special = fragment.get("wmsSpecial");
-    const searchPage = embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + (/^[0-9]{6,32}$/.test(linkedShk)
+    const searchPage = oppWorkspace ? "tasks-wms.html" : embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + (/^[0-9]{6,32}$/.test(linkedShk)
         ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "")
             + (["two", "empty"].includes(special) ? "&wmsSpecial=" + special : "") : "");
 
@@ -37,7 +38,7 @@
     }
 
     document.addEventListener("DOMContentLoaded", () => {
-        if (embeddedOpp) document.querySelector(".search-login-title").textContent = "Задачи ОПП";
+        if (oppWorkspace || embeddedOpp) document.querySelector(".search-login-title").textContent = "Задачи ОПП";
         // Already have a live session? Skip straight past the form.
         if (localStorage.getItem("user") && supabaseClient) {
             supabaseClient.auth.getSession().then(({ data }) => {

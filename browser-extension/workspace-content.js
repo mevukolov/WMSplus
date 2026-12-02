@@ -1,5 +1,5 @@
 (() => {
-    const tasksUrl = "https://mevukolov.github.io/WMSplus/tasks.html?wmsEmbed=opp";
+    const tasksUrl = "https://mevukolov.github.io/WMSplus/tasks-wms.html";
     let activeWorkspace;
     let menu;
     let pendingFrame = 0;
