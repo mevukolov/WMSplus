@@ -1,0 +1,69 @@
+(() => {
+    if (window.parent === window || new URLSearchParams(location.search).get("wmsEmbed") !== "opp") return;
+
+    const loginUrl = "search_login.html#wmsPage=opp";
+    const root = document.documentElement;
+    root.classList.add("wms-opp-embed-pending");
+    const notice = document.createElement("section");
+    notice.className = "wms-opp-embed-notice";
+    notice.setAttribute("role", "status");
+    const caption = document.createElement("p");
+    caption.textContent = "Проверяем доступ к задачам ОПП…";
+    notice.append(caption);
+    document.body.prepend(notice);
+
+    async function signOut() {
+        try {
+            await window.supabaseClient.auth.signOut({ scope: "local" });
+        } finally {
+            clearAllCaches();
+            window.location.replace(loginUrl);
+        }
+    }
+
+    async function checkAccess() {
+        const client = window.supabaseClient;
+        if (!client) throw new Error("Supabase SDK unavailable");
+        const { data: sessionData, error: sessionError } = await client.auth.getSession();
+        if (!sessionData?.session) {
+            if (sessionError) await client.auth.signOut({ scope: "local" }).catch(() => {});
+            clearAllCaches();
+            window.location.replace(loginUrl);
+            return null;
+        }
+
+        const { data, error } = await client.from("users")
+            .select("id,fio,accesses,user_wh_id")
+            .eq("auth_uid", sessionData.session.user.id)
+            .maybeSingle();
+        if (error) throw error;
+        const accesses = Array.isArray(data?.accesses) ? data.accesses
+            : String(data?.accesses || "").split(",").map((role) => role.trim());
+        if (!data || !accesses.includes("opp_tasks")) {
+            caption.textContent = "У этой учётной записи нет доступа к «Задачам ОПП».";
+            const switchAccount = document.createElement("button");
+            switchAccount.type = "button";
+            switchAccount.className = "btn btn-outline";
+            switchAccount.textContent = "Войти под другой учётной записью";
+            switchAccount.addEventListener("click", () => { void signOut().catch(() => {}); });
+            notice.append(switchAccount);
+            return null;
+        }
+
+        const whName = await getWarehouseNameById(data.user_wh_id).catch(() => "");
+        const user = { id: data.id, name: data.fio || "", accesses, user_wh_id: data.user_wh_id, wh_name: whName || "" };
+        localStorage.setItem("user", JSON.stringify(user));
+        saveCache("user_cache", user);
+        updateUserName(user.name);
+        updateHeaderWarehouseName(user.wh_name);
+        notice.remove();
+        root.classList.remove("wms-opp-embed-pending");
+        return user;
+    }
+
+    const ready = checkAccess().catch(() => {
+        caption.textContent = "Не удалось проверить доступ к задачам ОПП. Откройте раздел ещё раз.";
+        return null;
+    });
+    window.wmsOppEmbed = { ready, signOut };
+})();

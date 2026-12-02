@@ -687,6 +687,7 @@ function updateUserName(name) {
 ============================================================================================ */
 
 document.addEventListener('DOMContentLoaded', () => {
+    if (window.wmsOppEmbed) return;
     const raw = localStorage.getItem('user');
     if (!raw) {
         window.location.href = "login.html";

@@ -14,6 +14,8 @@
     <link rel="stylesheet" href="special-info.css?v=20261202">
     <style>
         html, body { overflow: hidden; }
+        html.wms-opp-embed-pending body > :not(.wms-opp-embed-notice) { display: none !important; }
+        .wms-opp-embed-notice { position: fixed; inset: 0; z-index: 9999; display: grid; place-content: center; justify-items: center; padding: 24px; text-align: center; background: #f7f5ff; }
         .btn { transition: transform .16s cubic-bezier(.34,1.56,.64,1), box-shadow .16s ease, background-color .12s ease; }
         .btn:hover { transform: translateY(-1px); }
         .btn:active { transform: scale(.93); }
@@ -4068,10 +4070,11 @@
 
 <div id="toasts" class="toasts"></div>
 
-<script src="ui.js"></script>
+<script src="ui.js?v=20261202-opp-embed"></script>
+<script src="opp-embed.js?v=20261202"></script>
 <script src="task-verdicts.js"></script>
 <script src="special-info.js?v=20261202"></script>
-<script src="tasks.js?v=20261202-shared-special-info"></script>
+<script src="tasks.js?v=20261202-opp-embed"></script>
 <script src="print-tspl.js"></script>
 <script src="no_shk_zone.js"></script>
 <script src="intake_search.js"></script>

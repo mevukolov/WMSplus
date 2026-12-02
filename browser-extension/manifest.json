@@ -2,14 +2,19 @@
   "manifest_version": 3,
   "name": "WMS+ — Поиск по ШК",
   "description": "Открывает поиск WMS+ по выделенному ШК на рабочей странице.",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "contextMenus", "scripting", "sidePanel", "storage"],
   "background": { "service_worker": "worker.js", "type": "module" },
   "action": { "default_title": "Поиск WMS+" },
   "side_panel": { "default_path": "panel.html" },
   "content_scripts": [
-    { "matches": ["https://wms.wbwh.tech/*"], "js": ["overlay.js", "history-content.js"], "run_at": "document_idle" }
+    {
+      "matches": ["https://wms.wbwh.tech/*"],
+      "css": ["workspace.css"],
+      "js": ["overlay.js", "history-content.js", "workspace-content.js"],
+      "run_at": "document_idle"
+    }
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'; frame-src https://mevukolov.github.io/WMSplus/"

@@ -3060,6 +3060,10 @@
         });
         $("cancelLogoutBtn")?.addEventListener("click", () => setFlowModalOpen("logoutConfirmModal", false));
         $("confirmLogoutBtn")?.addEventListener("click", () => {
+            if (window.wmsOppEmbed) {
+                void window.wmsOppEmbed.signOut().catch(() => {});
+                return;
+            }
             if (typeof clearAllCaches === "function") clearAllCaches();
             window.location.href = "login.html";
         });
@@ -25913,6 +25917,10 @@
         document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshTodayIfStale(); });
     }
 
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
-    else init();
+    const start = () => {
+        if (window.wmsOppEmbed) void window.wmsOppEmbed.ready.then((user) => { if (user) init(); });
+        else init();
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+    else start();
 }());
