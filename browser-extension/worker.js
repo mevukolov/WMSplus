@@ -5,12 +5,6 @@ chrome.runtime.onInstalled.addListener(() => {
         const options = { contexts: ["selection"], documentUrlPatterns: ["https://*/*", "http://*/*"] };
         chrome.contextMenus.create({ ...options, id: "wmsplus-sidebar", title: "Найти ШК в WMS+ (боковая панель)" });
         chrome.contextMenus.create({ ...options, id: "wmsplus-overlay", title: "Найти ШК в WMS+ (внутри страницы)" });
-        chrome.contextMenus.create({
-            id: "wmsplus-history",
-            title: "Добавить события WMS+ в историю",
-            contexts: ["page", "selection"],
-            documentUrlPatterns: ["https://wms.wbwh.tech/goods/status/history*"],
-        });
     });
     chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
 });
@@ -21,13 +15,6 @@ chrome.windows.onRemoved.addListener((windowId) => {
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
     if (tab?.id == null || tab.windowId == null) return;
-    if (info.menuItemId === "wmsplus-history") {
-        chrome.scripting.executeScript({
-            target: { tabId: tab.id },
-            files: ["overlay.js", "history-content.js"],
-        }).catch(console.error);
-        return;
-    }
     if (!["wmsplus-sidebar", "wmsplus-overlay"].includes(info.menuItemId)) return;
     const barcode = normalizeBarcode(info.selectionText);
 

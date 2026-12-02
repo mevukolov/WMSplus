@@ -1,8 +1,9 @@
-globalThis.wmsPlusShowSearchOverlay = function (url, onFrameLoad) {
-    const overlayId = "wmsplus-extension-search";
+globalThis.wmsPlusShowSearchOverlay = function (url, onFrameLoad, options = {}) {
+    const overlayId = options.id || "wmsplus-extension-search";
     document.getElementById(overlayId)?.remove();
     const host = document.createElement("div");
     host.id = overlayId;
+    host.hidden = Boolean(options.hidden);
     const shadow = host.attachShadow({ mode: "closed" });
     const css = new CSSStyleSheet();
     css.replaceSync(`
@@ -16,6 +17,7 @@ globalThis.wmsPlusShowSearchOverlay = function (url, onFrameLoad) {
             width: min(460px, calc(100vw - 32px)) !important;
             height: min(760px, calc(100vh - 32px)) !important;
         }
+        :host([hidden]) { display: none !important; }
         aside {
             box-sizing: border-box;
             display: grid;
@@ -50,9 +52,13 @@ globalThis.wmsPlusShowSearchOverlay = function (url, onFrameLoad) {
     close.type = "button";
     close.textContent = "×";
     close.setAttribute("aria-label", "Закрыть панель WMS+");
-    close.addEventListener("click", () => host.remove());
+    const dismiss = () => {
+        host.remove();
+        options.onDismiss?.();
+    };
+    close.addEventListener("click", dismiss);
     shadow.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") host.remove();
+        if (event.key === "Escape") dismiss();
     });
     const frame = document.createElement("iframe");
     frame.title = "Поиск WMS+";
@@ -64,6 +70,10 @@ globalThis.wmsPlusShowSearchOverlay = function (url, onFrameLoad) {
     panel.append(header, frame);
     shadow.append(panel);
     document.documentElement.append(host);
-    close.focus({ preventScroll: true });
-    return { frame, close: () => host.remove() };
+    const show = () => {
+        host.hidden = false;
+        close.focus({ preventScroll: true });
+    };
+    if (!host.hidden) show();
+    return { frame, show, close: () => host.remove() };
 };

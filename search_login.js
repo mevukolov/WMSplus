@@ -18,6 +18,21 @@
     const searchPage = "search.html" + (/^[0-9]{6,32}$/.test(linkedShk)
         ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "") : "");
 
+    if (embeddedHistory && /^[0-9]{6,32}$/.test(linkedShk)) {
+        const corporateOrigin = "https://wms.wbwh.tech";
+        window.addEventListener("message", (event) => {
+            if (event.origin !== corporateOrigin || event.source !== window.parent) return;
+            const request = event.data;
+            if (request?.type !== "wmsplus-history-request" || request.requestId !== historyRequestId || request.shk !== linkedShk) return;
+            window.parent.postMessage({
+                type: "wmsplus-history-response",
+                requestId: historyRequestId,
+                shk: linkedShk,
+                status: "sign_in",
+            }, corporateOrigin);
+        });
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
         // Already have a live session? Skip straight past the form.
         if (localStorage.getItem("user") && supabaseClient) {

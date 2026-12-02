@@ -61,7 +61,7 @@
                     return;
                 }
                 respond({
-                    events: data.map(({ at, label }) => ({ at, label })),
+                    events: data.map(({ at, label, actor_id, actor_name }) => ({ at, label, actor_id, actor_name })),
                 });
             } catch {
                 respond({ status: "unavailable" });
@@ -632,7 +632,7 @@
         }
         void searchSession.then((available) => {
             if (available === false) setStatus("Не удалось проверить вход в WMS+. Откройте поиск в отдельной вкладке.", true);
-            if (available && linkedShk && searchInput?.value === linkedShk) void runSearch();
+            if (available && linkedShk && !embeddedHistory && searchInput?.value === linkedShk) void runSearch();
         });
 
         const filterToggleBtn = $("filterToggleBtn");
