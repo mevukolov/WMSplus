@@ -7,7 +7,7 @@
     const requestedShk = workspace && window.parent !== window ? new URLSearchParams(location.search).get("verdictShk") : "";
     const verdictShk = !drawer && /^[0-9]{6,32}$/.test(requestedShk || "") ? requestedShk : "";
     const accessCode = workspace ? (drawer ? "wms_ext_" + drawer : "wms_ext_tasks") : "opp_tasks";
-    const loginParams = new URLSearchParams({ workspace: "opp", headerMenu: "6" });
+    const loginParams = new URLSearchParams({ workspace: "opp", headerMenu: "7" });
     if (drawer) loginParams.set("drawer", drawer);
     if (verdictShk) loginParams.set("verdictShk", verdictShk);
     const loginUrl = workspace ? "search_login.html?" + loginParams + "#wmsPage=opp-workspace" : "search_login.html#wmsPage=opp";

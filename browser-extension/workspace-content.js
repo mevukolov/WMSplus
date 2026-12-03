@@ -1,5 +1,5 @@
 (() => {
-    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=6", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
+    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=7", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
     const workspaceOrigin = new URL(tasksPage.url).origin;
     const rolesPage = {
         url: workspaceOrigin + "/WMSplus/access-manager-wms.html?v=3",

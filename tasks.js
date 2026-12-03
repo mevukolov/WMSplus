@@ -13473,6 +13473,10 @@
         if (savedReview.completed_by_name || savedReview.completed_by_id) readOnlyReviewLines.push("Кто поставил вердикт: " + [savedReview.completed_by_name, savedReview.completed_by_id].filter(Boolean).join(" / "));
         const verdictTriggerLabel = formVerdict === "Не выбран" ? (incomingFlow ? "Вложение" : "Вердикт") : formVerdict;
         const verdictPickerHtml = taskVerdictPickerHtml(verdictOptions, formVerdict, verdictTriggerLabel, incomingFlow ? "Вложение" : "Вердикт");
+        const deferAction = window.wmsOppEmbed?.verdictShk && !isPrespisokTask(row)
+            && !(row.__syntheticShk && isPureLossesZoneTask(row))
+            ? "<button id='openDeferTaskBtn' class='btn btn-square task-compose-defer' type='button' title='Отложить задачу' aria-label='Отложить задачу'>◴</button>"
+            : "";
         // Regular (non-incoming-flow) read-only tasks show nothing here --
         // the verdict/comment/who-completed-it is already in the history
         // feed above, and duplicating it in a second box read the same
@@ -13489,7 +13493,7 @@
             : incomingFlow
             ? "<div class='task-form task-compose'>"
                 + "<div class='task-compose-bar' id='taskComposeBar'>"
-                + verdictPickerHtml
+                + verdictPickerHtml + deferAction
                 + "<textarea id='taskCommentInput' class='task-compose-input" + (formVerdict === "Не выбран" ? " hidden" : "") + "' rows='1' aria-label='Комментарий ОПП' placeholder='" + escapeHtml(INCOMING_FLOW_COMMENT_PROMPTS[formVerdict] || "") + "'>" + escapeHtml(savedReview.comment || "") + "</textarea>"
                 + "<button id='completeTaskBtn' class='task-compose-send' type='button' disabled title='Завершить задачу' aria-label='Завершить задачу'>✓</button>"
                 + "</div>"
@@ -13499,7 +13503,7 @@
             : "<div class='task-form task-compose' id='taskComposeForm'>"
                 + "<div class='task-compose-bar is-centered' id='taskComposeBar'>"
                 + "<div class='task-compose-spacer'></div>"
-                + verdictPickerHtml
+                + verdictPickerHtml + deferAction
                 + "<div class='task-compose-spacer'></div>"
                 + "<div id='taskComposeInlineSlot' class='task-compose-inline-slot'>"
                 + "<div id='taskExtraFieldWrap' class='task-compose-inline-field hidden'><input id='taskExtraInput' type='text' value='" + escapeHtml(savedReview.extra_value || "") + "'></div>"
@@ -15057,12 +15061,13 @@
     function openDeferTaskModal(id) {
         const row = findTaskRow(id);
         if (!row) return;
-        if (state.taskDetail && state.taskDetail.syntheticRow) {
+        if (row.__syntheticShk && (!window.wmsOppEmbed?.verdictShk || isPureLossesZoneTask(row))) {
             toast("Для товара из «Чистых списаний» откладывание -- через вердикт «Отправлен на аннулирование».", "info");
             return;
         }
+        closeTaskVerdictPicker();
         state.taskDetail.deferRowId = id;
-        const savedReview = taskReviewPayload(row);
+        const savedReview = row.__syntheticShk ? {} : taskReviewPayload(row);
         const reason = $("deferReasonInput");
         const date = $("deferDateInput");
         const status = $("deferTaskStatus");
@@ -15130,6 +15135,22 @@
         if (button) button.disabled = true;
         if (status) status.textContent = state.flow.debugMode ? "Отладка: не записываю..." : "Откладываю задачу...";
         try {
+            const shk = window.wmsOppEmbed?.verdictShk;
+            if (shk) {
+                const { error } = await db.rpc("wms_defer_native_item_task", {
+                    p_task_id: row.__syntheticParentId || row.id,
+                    p_shk: shk,
+                    p_kind: row.__syntheticShk ? "item" : "task",
+                    p_reason: reason,
+                    p_reopen_after: reopenAfter,
+                    p_expected_updated_at: row.updated_at || null,
+                });
+                if (error) throw error;
+                notifyNativeVerdictSaved();
+                closeDeferTaskModal();
+                void playTaskCompletionCelebration("yellow").then(closeTaskDetail);
+                return;
+            }
             let data = null;
             if (!state.flow.debugMode) {
                 const result = await db
