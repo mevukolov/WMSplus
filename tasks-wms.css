@@ -8,11 +8,14 @@ html:not(.wms-opp-drawer):not(.wms-native-verdict) body > .tasks-wrap {
     max-width: none;
     min-width: 0;
     padding: 0;
-    background: rgba(255,255,255,.55);
-    border: 1px solid rgba(15,23,42,.06);
-    border-radius: 20px;
-    box-shadow: var(--shadow-sm);
 }
+
+#homeTrendChart .home-trend-line { stroke-width: 1.3; }
+#homeTrendChart .home-trend-reopen-line { stroke-width: 1.65; }
+
+#homeTrendStatus .home-trend-status-dots { gap: 12px; height: 16px; }
+#homeTrendStatus .home-trend-status-dots button { width: 12px; height: 12px; }
+#homeTrendStatus .home-trend-status-dots button.active:not(.is-arming, .is-collapsing) { width: 96px; }
 
 html.wms-native-verdict, html.wms-native-verdict body { background: transparent !important; }
 html.wms-native-verdict body { padding: 0; }

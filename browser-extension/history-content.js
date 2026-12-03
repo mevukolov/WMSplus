@@ -19,6 +19,7 @@
         ["deferred", "Отложенная задача"],
     ]);
     const eventCodes = new Map([
+        ["Генерация ШК", "GENR"],
         ["Создана задача ОПП", "TASK"],
         ["Задача ОПП переоткрыта", "REPN"],
         ["Задача ОПП переоткрыта автоматически", "REPA"],
@@ -119,7 +120,7 @@
         frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
         frame.allow = "clipboard-write";
         frame.hidden = true;
-        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=5&verdictShk=" + active.shk;
+        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=6&verdictShk=" + active.shk;
         verdictEditor = { frame, shk: active.shk, timeout: setTimeout(closeVerdictEditor, 20000) };
         verdictButton.disabled = true;
         document.body.append(frame);
