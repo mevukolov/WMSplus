@@ -12,6 +12,12 @@
     const commentCells = new Set();
     const expandedCells = new Map();
     const incidentTypes = new Map([["Два ШК", "two"], ["Пустая упаковка", "empty"]]);
+    const taskStatuses = new Map([
+        ["active", "Активная задача"],
+        ["none", "Нет задачи"],
+        ["completed", "Завершенная задача"],
+        ["deferred", "Отложенная задача"],
+    ]);
     const eventCodes = new Map([
         ["Создана задача ОПП", "TASK"],
         ["Задача ОПП переоткрыта", "REPN"],
@@ -79,6 +85,20 @@
     fallback.hidden = true;
     shadow.append(bar, fallback);
     controls.hidden = true;
+
+    const taskPill = document.createElement("span");
+    taskPill.className = "wmsplus-item-task-status";
+    taskPill.setAttribute("role", "status");
+    taskPill.hidden = true;
+
+    function showTaskStatus(value) {
+        const label = taskStatuses.get(value);
+        taskPill.hidden = !label;
+        if (label) {
+            taskPill.textContent = label;
+            taskPill.dataset.taskStatus = value;
+        }
+    }
 
     const toggleLabel = document.createElement("label");
     const toggle = document.createElement("input");
@@ -439,8 +459,9 @@
         if (controls.hidden !== hidden) controls.hidden = hidden;
     }
 
-    function clearHistory() {
+    function clearHistory(preserveTaskStatus = false) {
         closeRequest();
+        if (!preserveTaskStatus) showTaskStatus();
         specialOverlay?.close();
         specialOverlay = null;
         events = [];
@@ -493,14 +514,16 @@
             active = product;
             if (!product) {
                 controls.remove();
+                taskPill.remove();
                 return;
             }
         }
         // The corporate history grid has two rows: title and scroll viewport.
         // Keep the extension inside the title so the viewport stays in 1fr.
         if (controls.parentElement !== product.title) product.title.append(controls);
-        if (!enabled) return;
+        if (taskPill.parentElement !== product.title) product.title.insertBefore(taskPill, controls);
         if (changed) loadHistory();
+        if (!enabled) return;
         const inline = drawRows(product.body);
         fallback.hidden = inline || !events.length;
         updateControls();
@@ -514,14 +537,15 @@
     }
 
     function loadHistory() {
-        if (!active || !enabled) return;
+        if (!active) return;
         closeRequest();
         const shk = active.shk;
         const requestId = crypto.randomUUID();
-        const url = searchPage + "?itemHistory=2#shk=" + shk + "&wmsHistory=" + requestId;
+        const includeHistory = enabled;
+        const url = searchPage + "?itemHistory=3#shk=" + shk + "&wmsHistory=" + requestId;
         const overlay = globalThis.wmsPlusShowSearchOverlay(url, (frame) => {
             if (request?.requestId === requestId) {
-                frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk }, searchOrigin);
+                frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk, includeHistory }, searchOrigin);
             }
         }, {
             id: "wmsplus-extension-history-auth",
@@ -554,10 +578,16 @@
         if (message?.type !== "wmsplus-history-response" || message.requestId !== request.requestId
             || message.shk !== request.shk || message.shk !== readProduct()?.shk) return;
         if (message.status === "sign_in") {
+            if (!enabled) { closeRequest(); return; }
             clearTimeout(request.timeout);
             request.overlay.show();
             status.textContent = "Войдите в WMS+, чтобы загрузить историю.";
             updateControls();
+            return;
+        }
+        showTaskStatus(message.taskStatus);
+        if (!enabled) {
+            closeRequest();
             return;
         }
         if (!Array.isArray(message.events)) {
@@ -594,7 +624,10 @@
     toggle.addEventListener("change", () => {
         enabled = toggle.checked;
         void chrome.storage.local.set({ [preference]: enabled }).catch(console.error);
-        if (!enabled) clearHistory();
+        if (!enabled) {
+            clearHistory(true);
+            if (taskPill.hidden) loadHistory();
+        }
         else {
             const sameProduct = active?.shk === readProduct()?.shk;
             reconcile();

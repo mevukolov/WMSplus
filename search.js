@@ -32,7 +32,7 @@
             if (data?.session) return true;
             localStorage.removeItem("user");
         }
-        window.location.replace("search_login.html" + (embeddedHistory ? "?itemHistory=2" : "") + linkedFragment);
+        window.location.replace("search_login.html" + (embeddedHistory ? "?itemHistory=3" : "") + linkedFragment);
         return null;
     }
 
@@ -59,12 +59,18 @@
                     respond({ status: "unavailable" });
                     return;
                 }
-                const { data, error } = await supabaseClient.rpc("wms_embedded_item_history", { p_shk: linkedShk });
+                const [history, task] = await Promise.allSettled([
+                    request.includeHistory === false ? { data: [] } : supabaseClient.rpc("wms_embedded_item_history", { p_shk: linkedShk }),
+                    supabaseClient.rpc("wms_embedded_item_task_status", { p_shk: linkedShk }),
+                ]);
+                const taskStatus = task.status === "fulfilled" && !task.value.error ? task.value.data : undefined;
+                const { data, error } = history.status === "fulfilled" ? history.value : {};
                 if (error || !Array.isArray(data)) {
-                    respond({ status: error?.code === "42501" ? "forbidden" : "unavailable" });
+                    respond({ status: error?.code === "42501" ? "forbidden" : "unavailable", taskStatus });
                     return;
                 }
                 respond({
+                    taskStatus,
                     events: data.map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail }) => ({
                         at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail,
                     })),
