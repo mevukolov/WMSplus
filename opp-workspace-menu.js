@@ -14,6 +14,16 @@
     document.addEventListener("DOMContentLoaded", () => {
         void window.wmsOppEmbed.ready.then((user) => {
             if (!user) return;
+            if (window.wmsOppEmbed.verdictShk) {
+                const activeForm = ".wms-native-verdict-picker, body > .tasks-flow-modal:is(.active, .is-closing)";
+                const observer = new MutationObserver(() => {
+                    if (document.querySelector(activeForm)) return;
+                    observer.disconnect();
+                    window.parent.postMessage({ type: "wmsplus-native-verdict-closed" }, corporateOrigin);
+                });
+                observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+                return;
+            }
 
             const notifications = document.getElementById("tasksMenuNotifications");
             function sendState() {

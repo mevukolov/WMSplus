@@ -1,5 +1,5 @@
 (() => {
-    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=3", title: "Задачи ОПП" };
+    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=5", title: "Задачи ОПП" };
     const workspaceOrigin = new URL(tasksPage.url).origin;
     const rolesPage = { url: workspaceOrigin + "/WMSplus/access-manager-wms.html?v=2", title: "Роли доступа WMS+" };
     const drawerAccess = { notifications: "wms_ext_notifications", feed: "wms_ext_feed", shift: "wms_ext_shift" };
@@ -43,6 +43,7 @@
         canManageAccess = access.has("wms_ext_roles");
         document.body.toggleAttribute("data-wmsplus-history-access", access.has("wms_ext_history"));
         document.body.toggleAttribute("data-wmsplus-task-status-access", access.has("wms_ext_task_status"));
+        document.body.toggleAttribute("data-wmsplus-verdict-access", canUseTasks);
         const canSearch = access.has("wms_ext_search");
         if (reportedAccess !== canSearch) {
             reportedAccess = canSearch;
@@ -465,6 +466,11 @@
         }
         const workspace = activeWorkspace;
         if (!workspace || event.source !== workspace.frame.contentWindow) return;
+        if (workspace.page === tasksPage && canUseTasks && event.data?.type === "wmsplus-open-native-item-history") {
+            const shk = event.data.shk;
+            if (typeof shk === "string" && /^[0-9]{6,32}$/.test(shk)) location.assign("/goods/status/history?id=" + shk);
+            return;
+        }
         if (workspace.page === rolesPage && event.data?.type === "wmsplus-extension-access-updated") {
             sendAuth("wmsplus-profile-connect");
             return;

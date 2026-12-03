@@ -28,6 +28,20 @@ app-goods-history app-goods-title:has(> .wmsplus-item-task-status:not([hidden]))
     .wmsplus-item-task-status:not([hidden]) { position: static; display: table; margin: 6px 0 0 auto; }
 }
 
+.wmsplus-history-verdict[hidden] { display: none; }
+app-goods-history:has(> .wmsplus-history-verdict:not([hidden])) { grid-template-rows: auto minmax(0, 1fr) auto; }
+.wmsplus-history-verdict { display: flex; justify-content: flex-end; padding-block-end: 8px; }
+.wmsplus-history-verdict button {
+    padding: 8px 14px;
+    border: 0;
+    border-radius: 999px;
+    color: #fff;
+    background: #623cea;
+    font: 700 13px/1.35 system-ui, sans-serif;
+    cursor: pointer;
+}
+.wmsplus-history-verdict button:disabled { opacity: .6; cursor: wait; }
+
 .wmsplus-history-date {
     display: flex;
     align-items: center;

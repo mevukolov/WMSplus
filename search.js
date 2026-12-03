@@ -39,7 +39,7 @@
             }
             localStorage.removeItem("user");
         }
-        const mode = embeddedHistory ? "?itemHistory=4"
+        const mode = embeddedHistory ? "?itemHistory=5"
             : extensionSearch ? "?extensionSearch=1" : extensionHistory ? "?extensionHistory=1" : "";
         window.location.replace("search_login.html" + mode + linkedFragment);
         return null;
@@ -68,18 +68,22 @@
                     respond({ status: "unavailable" });
                     return;
                 }
-                const [history, task] = await Promise.allSettled([
+                const [history, task, verdict] = await Promise.allSettled([
                     request.includeHistory === false ? { data: [] } : supabaseClient.rpc("wms_extension_item_history", { p_shk: linkedShk }),
                     request.includeTaskStatus === false ? { data: null } : supabaseClient.rpc("wms_embedded_item_task_status", { p_shk: linkedShk }),
+                    request.includeVerdict === true ? supabaseClient.rpc("wms_native_item_verdict_targets", { p_shk: linkedShk }) : { data: [] },
                 ]);
+                const canAddVerdict = verdict.status === "fulfilled" && !verdict.value.error
+                    && Array.isArray(verdict.value.data) && verdict.value.data.length > 0;
                 const taskStatus = task.status === "fulfilled" && !task.value.error ? task.value.data : undefined;
                 const { data, error } = history.status === "fulfilled" ? history.value : {};
                 if (error || !Array.isArray(data)) {
-                    respond({ status: error?.code === "42501" ? "forbidden" : "unavailable", taskStatus });
+                    respond({ status: error?.code === "42501" ? "forbidden" : "unavailable", taskStatus, canAddVerdict });
                     return;
                 }
                 respond({
                     taskStatus,
+                    canAddVerdict,
                     events: data.map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail }) => ({
                         at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail,
                     })),

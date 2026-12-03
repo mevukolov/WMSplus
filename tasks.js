@@ -10435,6 +10435,8 @@
     }
 
     async function openKoDetail(id) {
+        const knownShk = state.ko.rows.find((row) => row.id === id)?.shk;
+        if (openNativeItemHistory(knownShk)) return;
         closeTaskVerdictPicker();
         if (state.flow.embedded) setFlowEmbeddedMode(false);
         if (state.taskDetail.countdownTimer) clearInterval(state.taskDetail.countdownTimer);
@@ -10454,6 +10456,7 @@
             const { data, error } = await supabaseDb().rpc("wms_ko_review_detail", { p_id: id });
             if (error || !data) throw error || new Error("Заявка не найдена.");
             if (state.ko.detailId !== id) return;
+            if (openNativeItemHistory(data.shk)) { closeTaskDetail(); return; }
             state.ko.detail = data;
             animateTaskDetailCardResize(renderKoDetail);
         } catch (error) {
@@ -10633,6 +10636,7 @@
                 p_id: row.id, p_expected_updated_at: row.updated_at, p_action: action, p_fields: fields,
             });
             if (error || !data) throw error || new Error("Не удалось сохранить заявку.");
+            notifyNativeVerdictSaved();
             if (state.ko.detail === row) {
                 state.ko.detail = data;
                 animateTaskDetailCardResize(renderKoDetail);
@@ -11148,7 +11152,7 @@
         }
         const { data: item, error } = await db
             .from(WMS_TASK_ITEMS_TABLE)
-            .select("task_id,shk,nm,name,price,task_type,opp_verdict,task_status,zone_payload,completed_at,reopen_after")
+            .select("task_id,shk,nm,name,price,task_type,opp_verdict,task_status,zone_payload,completed_at,reopen_after,updated_at")
             .eq("task_id", taskId).eq("shk", shk).maybeSingle();
         if (error || !item || !parentRow) return;
         const syntheticRow = {
@@ -11159,6 +11163,7 @@
             task_status: item.task_status,
             completed_at: item.completed_at,
             reopen_after: item.reopen_after,
+            updated_at: item.updated_at,
             source_shk_ids: [item.shk],
             source_tare_id: null,
             source_price_sum: item.price,
@@ -11173,6 +11178,7 @@
             __syntheticParentId: taskId,
             __syntheticShk: item.shk,
         };
+        if (window.wmsOppEmbed?.verdictShk && !isActiveReviewTask(syntheticRow)) return;
         if (state.taskDetail && state.taskDetail.countdownTimer) clearInterval(state.taskDetail.countdownTimer);
         state.taskDetail = { rowId: compositeId, source: "review", syntheticRow, editRowId: "", deferRowId: "", reopenRowId: "", splitRowId: "", splitShk: "", expensiveConfirmRowId: "", countdownTimer: null };
         setFlowModalOpen("taskDetailModal", true);
@@ -11219,9 +11225,13 @@
     async function openTaskDetail(id, source) {
         if (state.ko.detailId) closeTaskDetail();
         const composite = parseCompositeTaskItemId(id);
-        if (composite) return openPureLossesItemDetail(composite.taskId, composite.shk, id);
+        if (composite) {
+            if (openNativeItemHistory(composite.shk)) return;
+            return openPureLossesItemDetail(composite.taskId, composite.shk, id);
+        }
         let row = findTaskRow(id);
         if (!row) return;
+        if (isSingleShkTask(row) && openNativeItemHistory(taskItems(row)[0]?.shk || row.source_shk_ids?.[0])) return;
         if (source !== "inactive" && state.flow.allowConflictOpenId !== id && flowRowIsLockedForOther(row, currentFlowEmployee())) {
             openFlowConflictModal(id);
             return;
@@ -11262,6 +11272,89 @@
         renderTaskDetail(row);
         void refreshTaskSpecialTags(row);
         void refreshTaskNoShkMatches(row);
+    }
+
+    function openNativeItemHistory(value) {
+        const embed = window.wmsOppEmbed;
+        const shk = normalizeIdentifier(value);
+        if (!embed?.workspace || embed.drawer || embed.verdictShk || window.parent === window || !/^[0-9]{6,32}$/.test(shk)) return false;
+        window.parent.postMessage({ type: "wmsplus-open-native-item-history", shk }, "https://wms.wbwh.tech");
+        return true;
+    }
+
+    function notifyNativeVerdictSaved() {
+        if (window.wmsOppEmbed?.verdictShk) {
+            window.parent.postMessage({ type: "wmsplus-native-verdict-saved" }, "https://wms.wbwh.tech");
+        }
+    }
+
+    async function openNativeVerdict(shk) {
+        const tray = document.createElement("section");
+        tray.className = "wms-native-verdict-picker";
+        const status = document.createElement("p");
+        status.setAttribute("role", "status");
+        status.textContent = "Проверяем активные задачи по ШК " + shk + "…";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "btn btn-outline";
+        cancel.textContent = "Закрыть";
+        cancel.addEventListener("click", () => tray.remove());
+        tray.append(status, cancel);
+        document.body.append(tray);
+        window.parent.postMessage({ type: "wmsplus-native-verdict-ready" }, "https://wms.wbwh.tech");
+
+        const db = supabaseDb();
+        try {
+            const { data: targets, error } = await db.rpc("wms_native_item_verdict_targets", { p_shk: shk });
+            if (error) throw error;
+            if (!tray.isConnected) return;
+            if (!targets?.length) { status.textContent = "По этому ШК нет активной задачи для вердикта."; return; }
+            async function open(target) {
+                if (target.kind === "ko") {
+                    await openKoDetail(target.task_id);
+                } else {
+                    const { data: row, error: taskError } = await db.from(WMS_TASKS_TABLE)
+                        .select(WMS_TASK_SELECT_COLUMNS).eq("id", target.task_id).eq("is_deleted", false).maybeSingle();
+                    if (!tray.isConnected) return;
+                    if (taskError) throw taskError;
+                    if (!row || flowRowIsLockedForOther(row, currentFlowEmployee())) {
+                        throw new Error("Задача закрыта или её разбирает другой сотрудник.");
+                    }
+                    state.taskSearch.rows = [row];
+                    if (target.kind === "item") await openPureLossesItemDetail(row.id, shk, row.id + "::" + shk);
+                    else if (isActiveReviewTask(row) && row.source_shk_ids?.length === 1 && row.source_shk_ids[0] === shk) {
+                        await openTaskDetail(row.id, "review");
+                    } else throw new Error("Задача изменилась. Откройте её снова.");
+                }
+                if (!$("taskDetailModal").classList.contains("active")) throw new Error("Не удалось открыть карточку задачи.");
+                tray.remove();
+            }
+            if (targets.length === 1) { await open(targets[0]); return; }
+            status.textContent = "Выберите задачу по ШК " + shk;
+            const select = document.createElement("select");
+            select.className = "input";
+            select.setAttribute("aria-label", "Задача");
+            targets.forEach((target, index) => {
+                const option = document.createElement("option");
+                option.value = String(index);
+                option.textContent = target.label + " · " + target.task_id.slice(0, 8);
+                select.append(option);
+            });
+            const choose = document.createElement("button");
+            choose.type = "button";
+            choose.className = "btn btn-rect";
+            choose.textContent = "Открыть вердикт";
+            choose.addEventListener("click", async () => {
+                choose.disabled = true;
+                try { await open(targets[Number(select.value)]); }
+                catch (openError) { status.textContent = openError.message || "Не удалось открыть карточку задачи."; }
+                finally { choose.disabled = false; }
+            });
+            tray.insertBefore(select, cancel);
+            tray.insertBefore(choose, cancel);
+        } catch (error) {
+            status.textContent = error.message || "Не удалось загрузить задачу.";
+        }
     }
 
     function closeTaskDetail() {
@@ -12761,6 +12854,7 @@
             button.addEventListener("click", async () => {
                 const text = normalizeIdentifier(button.dataset.copySingleShk);
                 if (!text) return;
+                if (openNativeItemHistory(text)) return;
                 const copied = await copyText(text);
                 toast(copied ? "ШК скопирован." : "Браузер заблокировал копирование.", copied ? "success" : "error");
             });
@@ -13347,7 +13441,7 @@
         if (readOnly) {
             return "<div class='task-detail-actions'><button id='reopenTaskBtn' class='btn btn-square' type='button' title='Переоткрыть задачу'>↻</button><button id='closeTaskDetail' class='btn btn-square' type='button'>×</button></div>";
         }
-        const defer = isPrespisokTask(row) ? "" : "<button id='openDeferTaskBtn' class='btn btn-square' type='button' title='Отложить'>◴</button>";
+        const defer = isPrespisokTask(row) || window.wmsOppEmbed?.verdictShk ? "" : "<button id='openDeferTaskBtn' class='btn btn-square' type='button' title='Отложить'>◴</button>";
         const flowSkip = (state.flow.embedded && state.taskDetail.source === "flow") ? "<button id='flowSkipFromEmbedded' class='btn btn-square' type='button' title='Скипнуть с причиной'>⏭</button>" : "";
         return "<div class='task-detail-actions'>" + defer + flowSkip + "<button id='closeTaskDetail' class='btn btn-square' type='button'>×</button></div>";
     }
@@ -13484,6 +13578,7 @@
             button.addEventListener("click", async () => {
                 const text = normalizeIdentifier(button.dataset.copySingleShk);
                 if (!text) return;
+                if (openNativeItemHistory(text)) return;
                 const copied = await copyText(text);
                 toast(copied ? "ШК скопирован." : "Браузер заблокировал копирование.", copied ? "success" : "error");
             });
@@ -14700,18 +14795,25 @@
         const extraLabel = DEFERRED_VERDICT_FIELDS[verdict] || "";
         const extraValue = normalizeText($("taskExtraInput") && $("taskExtraInput").value);
         const tone = VERDICT_TONE[verdict] || "";
-        if ((tone === "red" && !rawComment) || verdict === "Не выбран" || (extraLabel && !extraValue)) {
+        const nativeVerdict = Boolean(window.wmsOppEmbed?.verdictShk);
+        const isExclusion = nativeVerdict && verdict === AUTO_WRITEOFF_EXCLUSION_VERDICT;
+        const hours = isExclusion ? Number($("taskExclusionHoursInput")?.value) : null;
+        const requiresComment = tone === "red" || (nativeVerdict && isIncomingFlowRequestTask(synthetic));
+        if ((requiresComment && !rawComment) || verdict === "Не выбран" || (extraLabel && !extraValue)
+            || (isExclusion && !(Number.isFinite(hours) && hours > 0))) {
             const status = $("taskDetailStatus");
             if (status) status.textContent = "Заполни вердикт и обязательное поле по выбранному вердикту.";
             return;
         }
         const now = new Date().toISOString();
         const isDeferred = Object.prototype.hasOwnProperty.call(DEFERRED_VERDICT_FIELDS, verdict);
-        const reopenAfter = isDeferred ? reopenAfterForVerdict(verdict, synthetic, null) : null;
+        const reopenAfter = isDeferred ? reopenAfterForVerdict(verdict, synthetic, hours) : null;
+        const exclusionEnd = isExclusion ? exclusionEndIsoFromHours(hours) : "";
+        const comment = exclusionEnd ? [rawComment, "Исключение действует до " + formatRuDateTime(exclusionEnd)].filter(Boolean).join(" · ") : rawComment;
         const button = $("completeTaskBtn");
         if (button) button.disabled = true;
         try {
-            const { error } = await db
+            let update = db
                 .from(WMS_TASK_ITEMS_TABLE)
                 .update({
                     opp_verdict: verdict,
@@ -14722,15 +14824,21 @@
                 })
                 .eq("task_id", synthetic.__syntheticParentId)
                 .eq("shk", synthetic.__syntheticShk);
+            if (nativeVerdict) {
+                update = update.eq("task_status", synthetic.task_status);
+                update = synthetic.updated_at ? update.eq("updated_at", synthetic.updated_at) : update.is("updated_at", null);
+                update = update.select("shk").single();
+            }
+            const { error } = await update;
             if (error) throw error;
             invalidateCalculationReportCache();
-            void writeTaskHistory(
+            const historyWrite = writeTaskHistory(
                 { id: synthetic.__syntheticParentId },
                 isDeferred ? "task_deferred" : "task_completed",
                 {
                     title: displayTaskTitle(synthetic),
                     verdict,
-                    comment: rawComment,
+                    comment,
                     extra_label: extraLabel,
                     extra_value: extraValue,
                     completed_by_id: user.id || null,
@@ -14739,6 +14847,7 @@
                     shk: synthetic.__syntheticShk,
                 }
             );
+            if (nativeVerdict) { await historyWrite; notifyNativeVerdictSaved(); }
             const remainingRows = (state.pureLosses.rows || []).filter(
                 (row) => !(row.task_id === synthetic.__syntheticParentId && row.shk === synthetic.__syntheticShk)
             );
@@ -14751,8 +14860,8 @@
             openViolationPrompt({
                 taskId: synthetic.__syntheticParentId,
                 shk: synthetic.__syntheticShk,
-                taskType: "Чистые списания",
-                zone: "Чистые списания",
+                taskType: synthetic.task_type || "Чистые списания",
+                zone: taskSectionName(synthetic),
                 verdict,
                 taskPrice: Number(synthetic.price) || 0,
             });
@@ -14855,10 +14964,15 @@
         try {
             let data = null;
             if (!state.flow.debugMode) {
-                const result = await db
+                let update = db
                     .from(WMS_TASKS_TABLE)
                     .update(payload)
-                    .eq("id", id)
+                    .eq("id", id);
+                if (window.wmsOppEmbed?.verdictShk) {
+                    update = update.eq("is_deleted", false).eq("task_status", row.task_status);
+                    update = row.updated_at ? update.eq("updated_at", row.updated_at) : update.is("updated_at", null);
+                }
+                const result = await update
                     .select("id,source_payload,task_status,opp_verdict,assignee_employee_id,assignee_name,completed_at,reopen_after,updated_at")
                     .single();
                 if (result.error) throw result.error;
@@ -14874,7 +14988,7 @@
                 state.flow.currentRowId = "";
                 state.flow.currentScore = null;
             }
-            void writeTaskHistory(completedForAchievements, isDeferred ? "task_deferred" : "task_completed", {
+            const historyWrite = writeTaskHistory(completedForAchievements, isDeferred ? "task_deferred" : "task_completed", {
                 title: displayTaskTitle(row),
                 verdict,
                 comment,
@@ -14884,6 +14998,7 @@
                 completed_by_name: user.name || null,
                 reopen_after: reopenAfter,
             });
+            if (window.wmsOppEmbed?.verdictShk) { await historyWrite; notifyNativeVerdictSaved(); }
             if (!isDeferred && state.flow.employeeStats.loaded && isManualAchievementTask(completedForAchievements)) {
                 const section = flowTaskSection(completedForAchievements);
                 if (!state.flow.employeeStats.bySection[section]) state.flow.employeeStats.bySection[section] = { count: 0 };
@@ -25921,6 +26036,12 @@
         if (window.wmsOppEmbed) void window.wmsOppEmbed.ready.then((user) => {
             if (!user) return;
             const drawer = window.wmsOppEmbed.drawer;
+            const verdictShk = window.wmsOppEmbed.verdictShk;
+            if (verdictShk) {
+                initEvents();
+                void openNativeVerdict(verdictShk);
+                return;
+            }
             if (!drawer) {
                 init();
                 return;

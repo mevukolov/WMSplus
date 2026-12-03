@@ -56,6 +56,7 @@
     let previousRows = [];
     let previousRowHeight = 0;
     let openComment;
+    let verdictEditor;
     let refreshFrame = 0;
 
     const controls = document.createElement("div");
@@ -90,6 +91,39 @@
     taskPill.className = "wmsplus-item-task-status";
     taskPill.setAttribute("role", "status");
     taskPill.hidden = true;
+
+    const verdictBar = document.createElement("section");
+    verdictBar.className = "wmsplus-history-verdict";
+    verdictBar.hidden = true;
+    const verdictButton = document.createElement("button");
+    verdictButton.type = "button";
+    verdictButton.textContent = "Поставить вердикт WMS+";
+    verdictButton.addEventListener("click", openVerdictEditor);
+    verdictBar.append(verdictButton);
+
+    function closeVerdictEditor() {
+        if (!verdictEditor) return;
+        clearTimeout(verdictEditor.timeout);
+        verdictEditor.frame.remove();
+        verdictEditor = null;
+        verdictButton.disabled = false;
+        if (verdictButton.isConnected && !verdictBar.hidden) verdictButton.focus({ preventScroll: true });
+    }
+
+    function openVerdictEditor() {
+        if (verdictEditor || !active?.verdictAccess || verdictBar.hidden) return;
+        const frame = document.createElement("iframe");
+        frame.className = "wmsplus-opp-drawer wmsplus-verdict-editor";
+        frame.title = "Вердикт WMS+ по ШК " + active.shk;
+        frame.referrerPolicy = "no-referrer";
+        frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
+        frame.allow = "clipboard-write";
+        frame.hidden = true;
+        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=5&verdictShk=" + active.shk;
+        verdictEditor = { frame, shk: active.shk, timeout: setTimeout(closeVerdictEditor, 20000) };
+        verdictButton.disabled = true;
+        document.body.append(frame);
+    }
 
     function showTaskStatus(value) {
         const label = taskStatuses.get(value);
@@ -126,15 +160,17 @@
             .find(Boolean);
         const body = view.querySelector("table tbody");
         return identifier ? {
-            title, shk: identifier[1], body,
+            title, shk: identifier[1], body, view,
             historyAccess: document.body.hasAttribute("data-wmsplus-history-access"),
             taskStatusAccess: document.body.hasAttribute("data-wmsplus-task-status-access"),
+            verdictAccess: document.body.hasAttribute("data-wmsplus-verdict-access"),
         } : null;
     }
 
     function onHistoryPage() {
         return /^\/goods\/status\/history\/?$/.test(location.pathname)
-            && (document.body.hasAttribute("data-wmsplus-history-access") || document.body.hasAttribute("data-wmsplus-task-status-access"))
+            && (document.body.hasAttribute("data-wmsplus-history-access") || document.body.hasAttribute("data-wmsplus-task-status-access")
+                || document.body.hasAttribute("data-wmsplus-verdict-access"))
             && !document.querySelector("mat-sidenav-content[data-wmsplus-workspace-active]");
     }
 
@@ -513,13 +549,16 @@
         const product = readProduct();
         if (!product && !active) return;
         const changed = product?.shk !== active?.shk || product?.historyAccess !== active?.historyAccess
-            || product?.taskStatusAccess !== active?.taskStatusAccess;
+            || product?.taskStatusAccess !== active?.taskStatusAccess || product?.verdictAccess !== active?.verdictAccess;
         if (changed) {
+            verdictBar.hidden = true;
+            closeVerdictEditor();
             clearHistory();
             active = product;
             if (!product) {
                 controls.remove();
                 taskPill.remove();
+                verdictBar.remove();
                 return;
             }
         }
@@ -527,6 +566,7 @@
         // Keep the extension inside the title so the viewport stays in 1fr.
         if (controls.parentElement !== product.title) product.title.append(controls);
         if (taskPill.parentElement !== product.title) product.title.insertBefore(taskPill, controls);
+        if (verdictBar.parentElement !== product.view) product.view.append(verdictBar);
         if (changed) loadHistory();
         if (!enabled || !product.historyAccess) return;
         const inline = drawRows(product.body);
@@ -548,11 +588,12 @@
         const requestId = crypto.randomUUID();
         const includeHistory = enabled && active.historyAccess;
         const includeTaskStatus = active.taskStatusAccess;
-        if (!includeHistory && !includeTaskStatus) return;
-        const url = searchPage + "?itemHistory=4#shk=" + shk + "&wmsHistory=" + requestId;
+        const includeVerdict = active.verdictAccess;
+        if (!includeHistory && !includeTaskStatus && !includeVerdict) return;
+        const url = searchPage + "?itemHistory=5#shk=" + shk + "&wmsHistory=" + requestId;
         const overlay = globalThis.wmsPlusShowSearchOverlay(url, (frame) => {
             if (request?.requestId === requestId) {
-                frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk, includeHistory, includeTaskStatus }, searchOrigin);
+                frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk, includeHistory, includeTaskStatus, includeVerdict }, searchOrigin);
             }
         }, {
             id: "wmsplus-extension-history-auth",
@@ -575,6 +616,19 @@
 
     window.addEventListener("message", (event) => {
         if (event.origin !== searchOrigin) return;
+        if (verdictEditor && event.source === verdictEditor.frame.contentWindow) {
+            if (verdictEditor.shk !== readProduct()?.shk) { closeVerdictEditor(); return; }
+            if (event.data?.type === "wmsplus-native-verdict-ready") {
+                clearTimeout(verdictEditor.timeout);
+                verdictEditor.frame.hidden = false;
+                verdictEditor.frame.focus();
+            } else if (event.data?.type === "wmsplus-native-verdict-closed") {
+                closeVerdictEditor();
+            } else if (event.data?.type === "wmsplus-native-verdict-saved") {
+                loadHistory();
+            }
+            return;
+        }
         if (specialOverlay && event.source === specialOverlay.frame.contentWindow && event.data?.type === "wmsplus-close-special") {
             specialOverlay.close();
             specialOverlay = null;
@@ -593,6 +647,7 @@
             return;
         }
         if (active.taskStatusAccess) showTaskStatus(message.taskStatus);
+        verdictBar.hidden = !active.verdictAccess || message.canAddVerdict !== true;
         if (!enabled || !active.historyAccess) {
             closeRequest();
             return;
@@ -633,7 +688,7 @@
         void chrome.storage.local.set({ [preference]: enabled }).catch(console.error);
         if (!enabled) {
             clearHistory(true);
-            if (taskPill.hidden) loadHistory();
+            if (taskPill.hidden || active?.verdictAccess) loadHistory();
         }
         else {
             const sameProduct = active?.shk === readProduct()?.shk;
@@ -651,7 +706,7 @@
         const observer = new MutationObserver(scheduleReconcile);
         observer.observe(document.body, {
             childList: true, subtree: true, characterData: true, attributes: true,
-            attributeFilter: ["class", "style", "hidden", "data-wmsplus-history-access", "data-wmsplus-task-status-access"],
+            attributeFilter: ["class", "style", "hidden", "data-wmsplus-history-access", "data-wmsplus-task-status-access", "data-wmsplus-verdict-access"],
         });
         window.addEventListener("resize", scheduleReconcile);
         window.addEventListener("popstate", scheduleReconcile);
