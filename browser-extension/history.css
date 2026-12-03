@@ -1,0 +1,40 @@
+.wmsplus-history-date {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.wmsplus-history-plus {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    color: var(--mat-sys-primary);
+}
+
+.wmsplus-history-comment-button {
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--mat-sys-primary);
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.wmsplus-history-comment-button:hover,
+.wmsplus-history-comment-button[aria-expanded="true"] {
+    background: var(--mat-sys-secondary-container);
+}
+
+.wmsplus-history-comment-button:focus-visible { outline: 2px solid currentColor; }
+.wmsplus-history-comment-button svg { width: 18px; height: 18px; pointer-events: none; }
+
+.wmsplus-history-detail { background: var(--mat-sys-secondary-container, #f4efff); }
+.wmsplus-history-detail > td { padding: 6px 12px 10px; }
+.wmsplus-history-detail table { width: 100%; }
+.wmsplus-history-detail th { font-weight: 600; text-align: start; }
+.wmsplus-history-detail td td { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "WMS+ — Поиск по ШК",
   "description": "Открывает поиск WMS+ по выделенному ШК на рабочей странице.",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "contextMenus", "scripting", "sidePanel", "storage"],
   "background": { "service_worker": "worker.js", "type": "module" },
@@ -11,7 +11,7 @@
   "content_scripts": [
     {
       "matches": ["https://wms.wbwh.tech/*"],
-      "css": ["workspace.css", "workspace-header.css"],
+      "css": ["workspace.css", "workspace-header.css", "history.css"],
       "js": ["overlay.js", "history-content.js", "workspace-header.js", "workspace-content.js"],
       "run_at": "document_idle"
     }

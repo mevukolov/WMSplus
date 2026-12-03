@@ -20,6 +20,7 @@
     let events = [];
     let previousRows = [];
     let previousRowHeight = 0;
+    let openComment;
     let refreshFrame = 0;
 
     const controls = document.createElement("div");
@@ -82,6 +83,7 @@
     }
 
     function removeRows() {
+        closeComment();
         inserted.forEach((row) => row.remove());
         inserted.clear();
         previousRows = [];
@@ -148,16 +150,70 @@
         return timestamp.format(value).replace(", ", " ").replace(/,(\d{3})$/, ":$1");
     }
 
-    function putComment(cell, text) {
+    function historyIcon(kind) {
+        const ns = "http://www.w3.org/2000/svg";
+        const icon = document.createElementNS(ns, "svg");
+        icon.setAttribute("viewBox", "0 0 24 24");
+        icon.setAttribute("fill", "none");
+        icon.setAttribute("stroke", "currentColor");
+        icon.setAttribute("stroke-width", "2");
+        icon.setAttribute("stroke-linecap", "round");
+        icon.setAttribute("stroke-linejoin", "round");
+        icon.setAttribute("aria-hidden", "true");
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute("d", kind === "plus" ? "M12 5v14M5 12h14" : "M4 5h16v11H9l-5 4zm4 4h8m-8 3h6");
+        icon.append(path);
+        return icon;
+    }
+
+    function closeComment() {
+        if (!openComment) return;
+        openComment.button.setAttribute("aria-expanded", "false");
+        openComment.button.removeAttribute("aria-controls");
+        openComment.row.remove();
+        openComment = null;
+    }
+
+    function putComment(cell, text, row) {
         if (!text) return;
-        const content = document.createElement("span");
-        content.textContent = text.replace(/\s+/g, " ");
-        content.title = text;
-        Object.assign(content.style, {
-            display: "block", maxWidth: "min(20vw, 320px)", whiteSpace: "nowrap",
-            overflow: "hidden", textOverflow: "ellipsis",
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "wmsplus-history-comment-button";
+        button.setAttribute("aria-label", "Комментарий");
+        button.setAttribute("aria-expanded", "false");
+        button.append(historyIcon("comment"));
+        button.addEventListener("click", () => {
+            const wasOpen = openComment?.button === button;
+            closeComment();
+            if (wasOpen) return;
+
+            const detail = document.createElement("tr");
+            detail.className = "mat-mdc-row detail-row wmsplus-history-detail";
+            detail.id = "wmsplus-comment-" + crypto.randomUUID();
+            copyTableScope(row, detail);
+            const box = detail.insertCell();
+            box.className = "mat-mdc-cell";
+            box.colSpan = row.cells.length;
+            copyTableScope(cell, box);
+            const table = document.createElement("table");
+            const head = table.createTHead().insertRow();
+            const label = document.createElement("th");
+            label.className = "mat-mdc-header-cell";
+            label.scope = "col";
+            label.textContent = "Комментарий";
+            copyTableScope(cell, label);
+            head.append(label);
+            const value = table.createTBody().insertRow().insertCell();
+            value.className = "mat-mdc-cell";
+            copyTableScope(cell, value);
+            value.textContent = text;
+            box.append(table);
+            openComment = { row: detail, button };
+            button.setAttribute("aria-expanded", "true");
+            button.setAttribute("aria-controls", detail.id);
+            row.after(detail);
         });
-        cell.append(content);
+        cell.append(button);
     }
 
     function drawRows(body) {
@@ -175,7 +231,7 @@
         const blockIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-wh_id"));
         const existingCommentIndex = headers.findIndex((cell) => cell.textContent.trim() === "Комментарий");
         if ([dateIndex, statusIndex, descriptionIndex].includes(-1)) return false;
-        const nativeRows = [...body.rows].filter((row) => !inserted.has(row))
+        const nativeRows = [...body.rows].filter((row) => !inserted.has(row) && row !== openComment?.row)
             .map((row) => ({
                 row, date: [...row.cells].filter((cell) => !commentCells.has(cell))[dateIndex]?.textContent,
             }));
@@ -220,7 +276,15 @@
                 copyTableScope(nativeCells[index], cell);
                 Object.assign(cell.style, cellFonts[index]);
                 cell.style.whiteSpace = "nowrap";
-                if (index === dateIndex) cell.textContent = formatTimestamp(at);
+                if (index === dateIndex) {
+                    const date = document.createElement("div");
+                    date.className = "date-wrapper wmsplus-history-date";
+                    copyTableScope(nativeCells[index], date);
+                    const mark = historyIcon("plus");
+                    mark.classList.add("wmsplus-history-plus");
+                    date.append(formatTimestamp(at), mark);
+                    cell.append(date);
+                }
                 if (index === statusIndex) {
                     const pill = document.createElement("span");
                     pill.className = "highlighting wmsplus-status-pill";
@@ -236,7 +300,7 @@
                 if (index === actorIdIndex) cell.textContent = actorId || "—";
                 if (index === actorNameIndex) cell.textContent = actorName || "—";
                 if (index === blockIndex) cell.textContent = warehouse || "—";
-                if (index === existingCommentIndex) putComment(cell, comment);
+                if (index === existingCommentIndex) putComment(cell, comment, row);
                 if (index === descriptionIndex && addComment) {
                     const commentCell = row.insertCell();
                     commentCell.className = cell.className;
@@ -244,7 +308,7 @@
                     commentCell.classList.remove("mat-column-state_descr", "cdk-column-state_descr");
                     commentCell.classList.add("wmsplus-comment");
                     Object.assign(commentCell.style, cellFonts[index]);
-                    putComment(commentCell, comment);
+                    putComment(commentCell, comment, row);
                 }
             });
         });
