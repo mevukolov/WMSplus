@@ -30,7 +30,7 @@ app-goods-history app-goods-title:has(> .wmsplus-item-task-status:not([hidden]))
 
 .wmsplus-history-verdict[hidden] { display: none; }
 app-goods-history:has(> .wmsplus-history-verdict:not([hidden])) { grid-template-rows: auto minmax(0, 1fr) auto; }
-.wmsplus-history-verdict { display: flex; justify-content: flex-end; padding-block-end: 8px; }
+.wmsplus-history-verdict { display: flex; justify-content: center; padding-block-end: 8px; }
 .wmsplus-history-verdict button {
     padding: 8px 14px;
     border: 0;

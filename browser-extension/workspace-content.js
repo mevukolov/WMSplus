@@ -1,5 +1,5 @@
 (() => {
-    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=5", title: "Задачи ОПП", permission: "wms_ext_tasks" };
+    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=5", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
     const workspaceOrigin = new URL(tasksPage.url).origin;
     const rolesPage = {
         url: workspaceOrigin + "/WMSplus/access-manager-wms.html?v=3",
@@ -9,12 +9,16 @@
         url: workspaceOrigin + "/WMSplus/shk-generator-wms.html?v=1",
         title: "Генератор ШК", permission: "wms_ext_shk_generator", group: "Информация", linkClass: "wmsplus-generator-link",
     };
-    const nativeMenuPages = [rolesPage, generatorPage];
+    const menuPages = [tasksPage, rolesPage, generatorPage];
     const drawerAccess = { notifications: "wms_ext_notifications", feed: "wms_ext_feed", shift: "wms_ext_shift" };
     const replacedHeader = "data-wmsplus-header-replaced";
     let activeWorkspace;
     let activeDrawer;
-    let menu;
+    const customGroups = new Map();
+    const groupTemplates = new Map();
+    let searchAccordion;
+    let observedAccordion;
+    let previousMenuQuery = "";
     let pendingFrame = 0;
     let signedIn = false;
     let reportedAccess;
@@ -58,17 +62,7 @@
         headerMenu.setReady(allowed);
         headerMenu.setDrawerAccess((action) => access.has(drawerAccess[action]));
         if (activeDrawer && !access.has(drawerAccess[activeDrawer.action])) closeDrawer();
-        if (!canUseTasks) {
-            if (activeWorkspace?.page === tasksPage) closeWorkspace();
-            nativeMenuObserver.disconnect();
-            menu?.section.remove();
-            menu = null;
-        }
-        for (const page of nativeMenuPages) {
-            if (access.has(page.permission)) continue;
-            document.querySelector("." + page.linkClass)?.remove();
-            if (activeWorkspace?.page === page) closeWorkspace();
-        }
+        if (activeWorkspace && !access.has(activeWorkspace.page.permission)) closeWorkspace();
         if (!canSearch) document.getElementById("wmsplus-extension-search")?.remove();
         reconcile();
     }
@@ -183,11 +177,12 @@
     }
 
     function syncSelection() {
-        if (!menu) return;
-        const selected = activeWorkspace?.page === tasksPage;
-        menu.item.classList.toggle("mdc-list-item--activated", selected);
-        if (selected) menu.item.setAttribute("aria-current", "page");
-        else menu.item.removeAttribute("aria-current");
+        for (const link of document.querySelectorAll("[data-wmsplus-workspace-link]")) {
+            const selected = link.dataset.wmsplusWorkspaceLink === activeWorkspace?.page.permission;
+            link.classList.toggle("mdc-list-item--activated", selected);
+            if (selected) link.setAttribute("aria-current", "page");
+            else link.removeAttribute("aria-current");
+        }
     }
 
     function restoreWorkspaceHeader() {
@@ -309,8 +304,11 @@
         workspace.action = null;
     }
 
-    function setMenuExpanded(expanded) {
-        const { panel, header, wrapper } = menu;
+    function nativeGroupTitle(section) {
+        return section.querySelector("mat-expansion-panel-header mat-panel-description")?.textContent.trim();
+    }
+
+    function setMenuExpanded({ panel, header, wrapper }, expanded) {
         panel.classList.toggle("mat-expanded", expanded);
         panel.classList.toggle("mat-expansion-panel-spacing", expanded);
         header.classList.toggle("mat-expanded", expanded);
@@ -319,57 +317,68 @@
     }
 
     const nativeMenuObserver = new MutationObserver((changes) => {
-        if (changes.some(({ target }) => target.matches("mat-expansion-panel-header[aria-expanded=true]")
-            && !menu.section.contains(target))) setMenuExpanded(false);
+        if (!changes.some(({ target }) => target.matches("mat-expansion-panel-header[aria-expanded=true]")
+            && !target.closest(".wmsplus-menu-section"))) return;
+        for (const group of customGroups.values()) setMenuExpanded(group, false);
     });
 
-    function placeMenu() {
-        const accordion = document.querySelector("wh-app-menu mat-accordion");
-        if (!accordion || menu?.section.parentElement === accordion) return;
-        const template = accordion.querySelector(
-            ":scope > .wh-menu-section-panel:not(.wmsplus-menu-section):has(mat-nav-list a[mat-list-item] .mat-mdc-list-item-title)"
-        );
-        if (!template) return;
+    function createMenuLink(page, template) {
+        const link = template.cloneNode(true);
+        const label = link.querySelector(".mat-mdc-list-item-title");
+        if (!label) return null;
+        label.textContent = page.title;
+        link.classList.remove("active", "mdc-list-item--activated");
+        link.classList.add(page.linkClass);
+        link.dataset.wmsplusWorkspaceLink = page.permission;
+        for (const attr of ["id", "target", "title", "aria-current"]) link.removeAttribute(attr);
+        link.href = page.url;
+        link.querySelector(".mat-mdc-list-item-unscoped-content")?.replaceChildren();
+        link.addEventListener("click", (event) => {
+            event.preventDefault();
+            openWorkspace(page);
+        });
+        return link;
+    }
 
-        // Keep the native classes and style scoping attributes so the current WMS theme styles this item.
+    // A matching WMS+ page can be the only result in its group. In that case
+    // Angular omits the native group entirely, so mount a separate panel.
+    function createMenuGroup(page, template, accordion, searching) {
         const section = template.cloneNode();
         const panel = template.querySelector("mat-expansion-panel").cloneNode(true);
         const header = panel.querySelector("mat-expansion-panel-header");
-        const icon = header.querySelector("mat-panel-title mat-icon");
-        const title = header.querySelector("mat-panel-description");
+        const title = header?.querySelector("mat-panel-description");
         const wrapper = panel.querySelector(".mat-expansion-panel-content-wrapper");
         const content = wrapper?.querySelector(".mat-expansion-panel-content");
         const list = content?.querySelector("mat-nav-list");
-        const itemTitle = list?.querySelector("a[mat-list-item] .mat-mdc-list-item-title");
-        const item = itemTitle?.closest("a");
-        if (!icon || !title || !item) return;
+        if (!title || !list) return null;
 
         section.classList.add("wmsplus-menu-section");
-        // The native panel enables these transitions after its first render.
         panel.classList.add("mat-expansion-panel-animations-enabled");
-        header.id = "wmsplus-menu-header";
+        header.id = page.permission + "-header";
         header.classList.remove("cdk-focused", "cdk-keyboard-focused", "cdk-mouse-focused", "cdk-program-focused", "cdk-touch-focused");
-        header.setAttribute("aria-controls", "wmsplus-menu-content");
-        content.id = "wmsplus-menu-content";
+        content.id = page.permission + "-content";
+        header.setAttribute("aria-controls", content.id);
         content.setAttribute("aria-labelledby", header.id);
-        icon.textContent = "assignment";
-        title.textContent = "WMS+";
-        itemTitle.textContent = tasksPage.title;
-        item.classList.remove("active", "mdc-list-item--activated");
-        item.removeAttribute("target");
-        item.removeAttribute("title");
-        item.href = tasksPage.url;
-        item.querySelector(".mat-mdc-list-item-unscoped-content")?.replaceChildren();
+        title.textContent = page.group;
+        if (page === tasksPage) {
+            const icon = header.querySelector("mat-panel-title mat-icon");
+            if (icon) icon.textContent = "assignment";
+        }
+        const item = createMenuLink(page, list.querySelector("a[mat-list-item]"));
+        if (!item) return null;
         list.replaceChildren(item);
         section.append(panel);
-
-        const expanded = menu?.header.getAttribute("aria-expanded") === "true";
-        menu = { section, panel, header, wrapper, item };
-        setMenuExpanded(expanded);
+        const group = { section, panel, header, wrapper };
+        setMenuExpanded(group, searching);
         header.addEventListener("click", () => {
             const opening = header.getAttribute("aria-expanded") === "false";
-            if (opening) accordion.querySelector("mat-expansion-panel-header[aria-expanded=true]")?.click();
-            setMenuExpanded(opening);
+            if (opening) {
+                accordion.querySelector("mat-expansion-panel-header[aria-expanded=true]:not(.wmsplus-menu-section *)")?.click();
+                for (const other of customGroups.values()) {
+                    if (other !== group) setMenuExpanded(other, false);
+                }
+            }
+            setMenuExpanded(group, opening);
         });
         header.addEventListener("keydown", (event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
@@ -380,47 +389,80 @@
             header.classList.toggle("cdk-keyboard-focused", header.matches(":focus-visible"));
         });
         header.addEventListener("blur", () => header.classList.remove("cdk-keyboard-focused"));
-        item.addEventListener("click", (event) => {
-            event.preventDefault();
-            openWorkspace(tasksPage);
-        });
-        accordion.prepend(section);
-        nativeMenuObserver.disconnect();
-        nativeMenuObserver.observe(accordion, { attributes: true, attributeFilter: ["aria-expanded"], subtree: true });
-        syncSelection();
+        if (page === tasksPage) accordion.prepend(section);
+        else accordion.append(section);
+        return group;
     }
 
-    function placeNativeMenuLink(page) {
-        const headings = document.querySelectorAll("wh-app-menu mat-panel-description");
-        const heading = [...headings].find((item) => item.textContent.trim() === page.group);
-        const list = heading?.closest("mat-expansion-panel")?.querySelector("mat-nav-list");
-        if (!list) return;
-        let link = list.querySelector("." + page.linkClass);
-        if (!link) {
-            const template = list.querySelector("a[mat-list-item]:not([data-wmsplus-workspace-link])");
-            if (!template) return;
-            link = template.cloneNode(true);
-            const label = link.querySelector(".mat-mdc-list-item-title");
-            if (!label) return;
-            label.textContent = page.title;
-            link.classList.remove("active");
-            link.classList.add(page.linkClass);
-            link.setAttribute("data-wmsplus-workspace-link", "");
-            link.removeAttribute("id");
-            link.removeAttribute("target");
-            link.removeAttribute("title");
-            link.href = page.url;
-            link.querySelector(".mat-mdc-list-item-unscoped-content")?.replaceChildren();
-            link.addEventListener("click", (event) => {
-                event.preventDefault();
-                openWorkspace(page);
-            });
-            list.append(link);
+    function normalizeMenuSearch(value) {
+        return value.trim().toLocaleLowerCase("ru").replaceAll("ё", "е");
+    }
+
+    function reconcileMenu() {
+        const root = document.querySelector("wh-app-menu");
+        const query = normalizeMenuSearch(root?.querySelector(".navigation-search input")?.value || "");
+        const words = query.split(/\s+/).filter(Boolean);
+        const allowedPages = getNativeExit() ? menuPages.filter((page) => access.has(page.permission)
+            && words.every((word) => normalizeMenuSearch(page.title).includes(word))) : [];
+        const nativeAccordion = root?.querySelector("mat-accordion:not([data-wmsplus-search-menu])");
+        if (root && !nativeAccordion && query && allowedPages.length && groupTemplates.size) {
+            if (searchAccordion?.parentElement !== root) {
+                searchAccordion = document.createElement("mat-accordion");
+                searchAccordion.className = "mat-accordion";
+                searchAccordion.dataset.wmsplusSearchMenu = "";
+                root.append(searchAccordion);
+            }
+        } else {
+            searchAccordion?.remove();
+            searchAccordion = null;
         }
-        const selected = activeWorkspace?.page === page;
-        link.classList.toggle("mdc-list-item--activated", selected);
-        if (selected) link.setAttribute("aria-current", "page");
-        else link.removeAttribute("aria-current");
+        const accordion = nativeAccordion || searchAccordion;
+        const nativeSections = [...(nativeAccordion?.querySelectorAll(":scope > .wh-menu-section-panel:not(.wmsplus-menu-section)") || [])];
+        const sections = new Map(nativeSections.map((section) => [nativeGroupTitle(section), section]));
+        if (accordion !== observedAccordion) {
+            nativeMenuObserver.disconnect();
+            if (accordion) nativeMenuObserver.observe(accordion, { attributes: true, attributeFilter: ["aria-expanded"], subtree: true });
+            observedAccordion = accordion;
+        }
+        for (const [title, section] of sections) {
+            const key = menuPages.some((page) => page.group === title) ? title : "";
+            if (groupTemplates.has(key) || !section.querySelector("a[mat-list-item]:not([data-wmsplus-workspace-link]) .mat-mdc-list-item-title")) continue;
+            const template = section.cloneNode(true);
+            template.querySelectorAll("[data-wmsplus-workspace-link]").forEach((link) => link.remove());
+            groupTemplates.set(key, template);
+        }
+        for (const page of menuPages) {
+            const allowed = accordion && allowedPages.includes(page);
+            const native = sections.get(page.group);
+            const list = allowed && native?.querySelector("mat-nav-list");
+            const useCustomGroup = allowed && !list && (page === tasksPage || (query && !native));
+            let group = customGroups.get(page);
+            if (group && (!useCustomGroup || group.section.parentElement !== accordion)) {
+                group.section.remove();
+                customGroups.delete(page);
+                group = null;
+            }
+            let kept = false;
+            for (const link of root?.querySelectorAll("." + page.linkClass) || []) {
+                if (!kept && (link.parentElement === list || group?.section.contains(link))) kept = true;
+                else link.remove();
+            }
+            if (list && !kept) {
+                const template = list.querySelector("a[mat-list-item]:not([data-wmsplus-workspace-link])")
+                    || (groupTemplates.get(page.group) || groupTemplates.get(""))?.querySelector("a[mat-list-item]");
+                const link = template && createMenuLink(page, template);
+                if (link) list.append(link);
+            }
+            if (group && query && query !== previousMenuQuery) setMenuExpanded(group, true);
+            if (useCustomGroup && !group) {
+                const template = groupTemplates.get(page.group) || groupTemplates.values().next().value;
+                if (!template) continue;
+                group = createMenuGroup(page, template, accordion, Boolean(query));
+                if (group) customGroups.set(page, group);
+            }
+        }
+        previousMenuQuery = query;
+        syncSelection();
     }
 
     function reconcile() {
@@ -428,12 +470,7 @@
         if (activeDrawer && activeDrawer.address !== location.href) closeDrawer();
         if (activeWorkspace && (!activeWorkspace.panel.isConnected || activeWorkspace.address !== location.href)) closeWorkspace();
         placeProfileLogin();
-        if (canUseTasks && getNativeExit()) placeMenu();
-        if (getNativeExit()) {
-            for (const page of nativeMenuPages) {
-                if (access.has(page.permission)) placeNativeMenuLink(page);
-            }
-        }
+        reconcileMenu();
         syncWorkspaceHeader();
     }
 
@@ -441,7 +478,11 @@
         if (!pendingFrame) pendingFrame = requestAnimationFrame(reconcile);
     }
 
+    document.addEventListener("input", (event) => {
+        if (event.target.matches?.("wh-app-menu .navigation-search input")) scheduleReconcile();
+    }, true);
     document.addEventListener("click", (event) => {
+        if (event.target.closest?.("wh-app-menu .navigation-search")) scheduleReconcile();
         if (signedIn && event.target instanceof Element) {
             const button = event.target.closest("button.auth-btn, wh-app-menu .logout-btn");
             if (button && (button === getNativeExit() || button.matches(".logout-btn"))) {
@@ -454,7 +495,7 @@
         if (!activeWorkspace || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
             || !(event.target instanceof Element)) return;
         const link = event.target.closest("wh-app-menu a[href], wh-app-menu .logout-btn");
-        if (link && !menu?.section.contains(link) && !link.hasAttribute("data-wmsplus-workspace-link") && link.target !== "_blank") closeWorkspace();
+        if (link && !link.hasAttribute("data-wmsplus-workspace-link") && link.target !== "_blank") closeWorkspace();
     }, true);
     document.addEventListener("pointerdown", (event) => {
         if (event.target instanceof Node && !headerMenu.element.contains(event.target)) headerMenu.close();
@@ -499,6 +540,6 @@
     });
     window.addEventListener("popstate", scheduleReconcile);
     window.addEventListener("hashchange", scheduleReconcile);
-    new MutationObserver(scheduleReconcile).observe(document.body, { childList: true, subtree: true });
+    new MutationObserver(scheduleReconcile).observe(document.body, { childList: true, characterData: true, subtree: true });
     reconcile();
 })();

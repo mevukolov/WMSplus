@@ -97,7 +97,7 @@
     verdictBar.hidden = true;
     const verdictButton = document.createElement("button");
     verdictButton.type = "button";
-    verdictButton.textContent = "Поставить вердикт WMS+";
+    verdictButton.textContent = "Добавить вердикт";
     verdictButton.addEventListener("click", openVerdictEditor);
     verdictBar.append(verdictButton);
 
@@ -251,7 +251,10 @@
         const separator = label.indexOf(" · ");
         const kind = separator === -1 ? label : label.slice(0, separator);
         if (kind === "Задача ОПП завершена" || kind === "Задача ОПП отложена") {
-            const verdict = separator === -1 ? "" : label.slice(separator + 3);
+            const verdict = separator === -1 ? "" : label.slice(separator + 3).trim();
+            if (kind === "Задача ОПП отложена" && (!verdict || verdict === "Не выбран")) {
+                return { code: "DLAY", tone: "yellow", description: kind };
+            }
             const [code, tone] = verdictCodes.get(verdict) || ["WMS+"];
             return { code, tone, description: verdict || "Вердикт недоступен" };
         }
