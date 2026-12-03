@@ -83,9 +83,47 @@
         (button?.isConnected ? button : getNativeExit())?.click();
     }
 
+    function confirmLogout() {
+        const exit = getNativeExit();
+        if (!exit || signingOut || document.querySelector(".wmsplus-logout-dialog")) return;
+
+        const dialog = document.createElement("dialog");
+        dialog.className = "wmsplus-logout-dialog";
+        dialog.setAttribute("aria-labelledby", "wmsplus-logout-title");
+        dialog.setAttribute("aria-describedby", "wmsplus-logout-description");
+
+        const title = document.createElement("h2");
+        title.id = "wmsplus-logout-title";
+        title.textContent = "Выйти из WMS и WMS+?";
+        const description = document.createElement("p");
+        description.id = "wmsplus-logout-description";
+        description.textContent = "Для продолжения работы потребуется снова войти.";
+
+        const actions = document.createElement("form");
+        actions.method = "dialog";
+        const cancel = document.createElement("button");
+        cancel.type = "submit";
+        cancel.value = "cancel";
+        cancel.autofocus = true;
+        cancel.textContent = "Отмена";
+        const confirm = document.createElement("button");
+        confirm.type = "submit";
+        confirm.value = "logout";
+        confirm.textContent = "Выйти";
+        actions.append(cancel, confirm);
+        dialog.append(title, description, actions);
+
+        dialog.addEventListener("close", () => {
+            dialog.remove();
+            if (dialog.returnValue === "logout" && signedIn) signOut(getNativeExit());
+        }, { once: true });
+        document.body.append(dialog);
+        dialog.showModal();
+    }
+
     const headerMenu = createWmsplusHeaderMenu((action) => {
         if (action === "logout") {
-            if (window.confirm("Выйти из WMS и WMS+?")) signOut(getNativeExit());
+            confirmLogout();
         } else if (action === "profile") {
             closeDrawer();
             closeWorkspace();
