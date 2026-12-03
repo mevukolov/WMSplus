@@ -1,0 +1,13 @@
+---
+layout: null
+---
+{%- capture generator_page -%}{%- include_relative shk_generator.html -%}{%- endcapture -%}
+{%- assign generator_scripts = '<script src="shk-generator-embed.js?v=1" defer></script><script src="shk_generator.js?v=wms-extension-1" defer></script>' -%}
+{%- assign workspace_style = '<link rel="stylesheet" href="shk-generator-wms.css?v=1"></head>' -%}
+{{- generator_page
+    | replace_first: '<html lang="ru">', '<html lang="ru" class="wms-shk-generator-locked">'
+    | replace_first: '<title>WMS+</title>', '<title>Генератор ШК</title>'
+    | replace_first: '<body>', '<body class="wms-shk-generator">'
+    | replace_first: '<script src="shk_generator.js" defer></script>', generator_scripts
+    | replace_first: '</head>', workspace_style
+-}}

@@ -1,8 +1,10 @@
 // shk_generator.js (исправленная версия — BigInt, валидация диапазона 42 бит)
 (function(){
   // проверка доступа/авторизации (как в constructor.js)
+  const embeddedAccess = window.wmsShkGeneratorEmbed;
+  let embeddedUser = null;
   const logged = localStorage.getItem('user');
-  if(!logged){
+  if(!embeddedAccess && !logged){
     window.location.href = 'login.html';
     return;
   }
@@ -359,7 +361,7 @@
   });
     async function logShkGeneration(shk){
         try {
-            const user = JSON.parse(localStorage.getItem('user') || '{}');
+            const user = embeddedUser || JSON.parse(localStorage.getItem('user') || '{}');
 
             if(!selectedPlace){
                 console.warn('МХ не выбрано — лог не записан');
@@ -508,7 +510,7 @@
             const data = { shk: lastGeneratedShk };
             const tspl = window.buildTsplPayloadBase64 ? window.buildTsplPayloadBase64(template, data) : null;
             if(!tspl) throw new Error('buildTsplPayloadBase64 недоступна');
-            const user = JSON.parse(localStorage.getItem('user') || '{}');
+            const user = embeddedUser || JSON.parse(localStorage.getItem('user') || '{}');
             const { error } = await supabaseClient.from('print_jobs').insert({
                 template_id: template.id,
                 data,
@@ -545,14 +547,14 @@
 
     // fill small user name (if any)
   try {
-    const user = JSON.parse(localStorage.getItem('user') || '{}');
+    const user = embeddedUser || JSON.parse(localStorage.getItem('user') || '{}');
     const nameEl = document.getElementById('user-name-small');
     if(nameEl && user.name) nameEl.textContent = user.name;
   } catch(e){}
 
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('DOMContentLoaded', async () => {
         const logged = localStorage.getItem('user');
-        if (!logged) {
+        if (!embeddedAccess && !logged) {
             window.location.href = 'login.html';
             return;
         }
@@ -560,6 +562,13 @@
         supabaseClient = window.supabaseClient;
         if (!supabaseClient) {
             MiniUI.toast('Ошибка связи с базой данных', { type: 'error' });
+            return;
+        }
+        if (embeddedAccess) {
+            embeddedUser = await embeddedAccess;
+            if (!embeddedUser) return;
+            userWhId = embeddedUser.user_wh_id ?? null;
+            startScanModal();
             return;
         }
         mhBlock.style.display = 'none';
