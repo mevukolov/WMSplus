@@ -11289,6 +11289,7 @@
     }
 
     async function openNativeVerdict(shk) {
+        if (window.wmsOppEmbed.inlineVerdict) $("taskDetailModal").removeAttribute("aria-modal");
         const tray = document.createElement("section");
         tray.className = "wms-native-verdict-picker";
         const status = document.createElement("p");
@@ -13438,6 +13439,7 @@
     }
 
     function taskDetailActionButtons(row, readOnly) {
+        if (window.wmsOppEmbed?.inlineVerdict && !readOnly) return "";
         if (readOnly) {
             return "<div class='task-detail-actions'><button id='reopenTaskBtn' class='btn btn-square' type='button' title='Переоткрыть задачу'>↻</button><button id='closeTaskDetail' class='btn btn-square' type='button'>×</button></div>";
         }
@@ -13473,6 +13475,8 @@
         if (savedReview.completed_by_name || savedReview.completed_by_id) readOnlyReviewLines.push("Кто поставил вердикт: " + [savedReview.completed_by_name, savedReview.completed_by_id].filter(Boolean).join(" / "));
         const verdictTriggerLabel = formVerdict === "Не выбран" ? (incomingFlow ? "Вложение" : "Вердикт") : formVerdict;
         const verdictPickerHtml = taskVerdictPickerHtml(verdictOptions, formVerdict, verdictTriggerLabel, incomingFlow ? "Вложение" : "Вердикт");
+        const inlineClose = window.wmsOppEmbed?.inlineVerdict
+            ? "<button id='closeTaskDetail' class='btn btn-square task-compose-close' type='button' aria-label='Закрыть форму'>×</button>" : "";
         const deferAction = window.wmsOppEmbed?.verdictShk && !isPrespisokTask(row)
             && !(row.__syntheticShk && isPureLossesZoneTask(row))
             ? "<button id='openDeferTaskBtn' class='btn btn-square task-compose-defer' type='button' title='Отложить задачу' aria-label='Отложить задачу'>◴</button>"
@@ -13495,6 +13499,7 @@
                 + "<div class='task-compose-bar' id='taskComposeBar'>"
                 + verdictPickerHtml + deferAction
                 + "<textarea id='taskCommentInput' class='task-compose-input" + (formVerdict === "Не выбран" ? " hidden" : "") + "' rows='1' aria-label='Комментарий ОПП' placeholder='" + escapeHtml(INCOMING_FLOW_COMMENT_PROMPTS[formVerdict] || "") + "'>" + escapeHtml(savedReview.comment || "") + "</textarea>"
+                + inlineClose
                 + "<button id='completeTaskBtn' class='task-compose-send' type='button' disabled title='Завершить задачу' aria-label='Завершить задачу'>✓</button>"
                 + "</div>"
                 + "<div id='taskDetailStatus' class='review-status'></div>"
@@ -13509,6 +13514,7 @@
                 + "<div id='taskExtraFieldWrap' class='task-compose-inline-field hidden'><input id='taskExtraInput' type='text' value='" + escapeHtml(savedReview.extra_value || "") + "'></div>"
                 + "</div>"
                 + "<div id='taskExclusionHoursWrap' class='task-compose-narrow-field hidden'><input id='taskExclusionHoursInput' type='number' inputmode='numeric' min='1' step='1' placeholder='Срок, ч' title='Срок исключения, часы' value='" + escapeHtml(savedReview.exclusion_hours || "") + "'></div>"
+                + inlineClose
                 + "<button id='completeTaskBtn' class='task-compose-send' type='button' disabled title='Завершить задачу' aria-label='Завершить задачу'>✓</button>"
                 + "</div>"
                 + "<div class='task-compose-row-collapse' id='taskComposeBelowRow'><div class='task-compose-row-inner' id='taskComposeBelowInner'>"
@@ -13553,7 +13559,7 @@
         if (predictedTs !== null) {
             state.taskDetail.countdownTimer = setInterval(() => updateTaskWriteoffCountdown(predictedTs), 30000);
         }
-        void loadAndRenderTaskDetailHistory(row);
+        if (!window.wmsOppEmbed?.inlineVerdict) void loadAndRenderTaskDetailHistory(row);
         $("closeTaskDetail").addEventListener("click", () => {
             if (state.flow.embedded && state.taskDetail.source === "flow") requestFlowExit();
             else closeTaskDetail();
@@ -13685,6 +13691,11 @@
         const trigger = $("taskVerdictTrigger");
         if (!popup || !trigger || popup.classList.contains("is-portaled")) return;
         state.taskVerdictPopupHome = { parent: popup.parentNode, next: popup.nextSibling };
+        if (window.wmsOppEmbed?.inlineVerdict) {
+            $("taskComposeBar").after(popup);
+            popup.classList.add("is-portaled", "is-inline");
+            return;
+        }
         document.body.appendChild(popup);
         popup.classList.add("is-portaled");
         popup.style.zIndex = TASK_VERDICT_POPUP_Z_INDEX;
@@ -13696,7 +13707,7 @@
     function unportalTaskVerdictPopup() {
         const popup = $("taskVerdictPopup");
         if (!popup || !popup.classList.contains("is-portaled")) return;
-        popup.classList.remove("is-portaled");
+        popup.classList.remove("is-portaled", "is-inline");
         popup.style.left = "";
         popup.style.bottom = "";
         popup.style.zIndex = "";

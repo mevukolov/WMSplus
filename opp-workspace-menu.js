@@ -15,10 +15,16 @@
         void window.wmsOppEmbed.ready.then((user) => {
             if (!user) return;
             if (window.wmsOppEmbed.verdictShk) {
+                const resize = window.wmsOppEmbed.inlineVerdict ? new ResizeObserver(() => {
+                    const height = Math.ceil(document.body.getBoundingClientRect().height);
+                    if (height > 0) window.parent.postMessage({ type: "wmsplus-native-verdict-resize", height }, corporateOrigin);
+                }) : null;
+                resize?.observe(document.body);
                 const activeForm = ".wms-native-verdict-picker, body > .tasks-flow-modal:is(.active, .is-closing)";
                 const observer = new MutationObserver(() => {
                     if (document.querySelector(activeForm)) return;
                     observer.disconnect();
+                    resize?.disconnect();
                     window.parent.postMessage({ type: "wmsplus-native-verdict-closed" }, corporateOrigin);
                 });
                 observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });

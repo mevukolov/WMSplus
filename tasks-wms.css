@@ -40,3 +40,96 @@ html.wms-native-verdict #taskDetailModal .task-detail-head [data-copy-value] { c
     box-shadow: var(--shadow-md);
 }
 .wms-native-verdict-picker > :is(select,button) { margin: 8px 8px 0 0; }
+
+html.wms-native-verdict-inline { overflow: auto; }
+html.wms-native-verdict-inline body {
+    display: block;
+    height: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+}
+.wms-native-verdict-inline .wms-native-verdict-picker {
+    position: relative;
+    inset: auto;
+    max-width: none;
+    margin: 0;
+    padding: 8px;
+    box-shadow: none;
+}
+html.wms-native-verdict-inline body > .tasks-flow-modal.upload-work {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    min-height: 0;
+    padding: 3px;
+    box-sizing: border-box;
+    background: transparent;
+    backdrop-filter: none;
+    align-items: flex-start;
+}
+.wms-native-verdict-inline body:has(> .tasks-flow-modal.active:not(#taskDetailModal)) #taskDetailModal {
+    display: none;
+}
+html.wms-native-verdict-inline #taskDetailModal .task-detail-card {
+    width: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+}
+.wms-native-verdict-inline .task-detail-card:has(#closeTaskDetail.task-compose-close) > .task-detail-head {
+    display: none;
+}
+.wms-native-verdict-inline .task-detail-card:has(.task-compose-close) :is(.task-detail-body, .task-chat-panel, .task-compose) {
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+}
+.wms-native-verdict-inline #taskComposeBar {
+    display: flex;
+    margin: 0;
+    padding: 4px 8px;
+    border-radius: 14px;
+}
+.wms-native-verdict-inline #taskComposeBar .task-compose-spacer { display: none; }
+.wms-native-verdict-inline #taskComposeBar .task-verdict-picker { flex: 0 1 auto; min-width: 0; }
+.wms-native-verdict-inline #taskComposeBar .task-verdict-trigger { width: auto; }
+.wms-native-verdict-inline #taskComposeBar .task-compose-close { flex: none; margin-inline-start: auto; }
+.wms-native-verdict-inline #taskComposeBar .task-verdict-picker,
+.wms-native-verdict-inline #taskComposeBar .task-compose-defer {
+    animation: wmsInlineVerdictStart .42s cubic-bezier(.22, 1.12, .36, 1) both;
+}
+@keyframes wmsInlineVerdictStart {
+    from { transform: translateX(max(0px, calc(50vw - 106px))); opacity: .35; }
+    to { transform: translateX(0); opacity: 1; }
+}
+.wms-native-verdict-inline .task-verdict-popup.is-inline {
+    position: relative;
+    inset: auto;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    min-width: 0;
+    max-width: none;
+    margin-top: 6px;
+    box-shadow: none;
+    animation: wmsInlineVerdictOptions .22s ease-out both;
+}
+@keyframes wmsInlineVerdictOptions {
+    from { opacity: 0; transform: translateY(-5px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+@media (max-width: 540px) {
+    .wms-native-verdict-inline #taskComposeBar { flex-wrap: wrap; }
+    .wms-native-verdict-inline #taskComposeBar .task-verdict-trigger-label { white-space: normal; }
+    .wms-native-verdict-inline #taskComposeBar .task-compose-inline-slot.is-filled { min-width: min(155px, 100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .wms-native-verdict-inline #taskComposeBar .task-verdict-picker,
+    .wms-native-verdict-inline #taskComposeBar .task-compose-defer,
+    .wms-native-verdict-inline .task-verdict-popup.is-inline { animation: none; }
+}

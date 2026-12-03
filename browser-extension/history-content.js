@@ -96,6 +96,7 @@
     const verdictBar = document.createElement("section");
     verdictBar.className = "wmsplus-history-verdict";
     verdictBar.hidden = true;
+    let canAddVerdict = false;
     const verdictButton = document.createElement("button");
     verdictButton.type = "button";
     verdictButton.textContent = "Добавить вердикт";
@@ -107,6 +108,9 @@
         clearTimeout(verdictEditor.timeout);
         verdictEditor.frame.remove();
         verdictEditor = null;
+        verdictBar.hidden = !canAddVerdict;
+        verdictBar.removeAttribute("aria-busy");
+        verdictButton.hidden = false;
         verdictButton.disabled = false;
         if (verdictButton.isConnected && !verdictBar.hidden) verdictButton.focus({ preventScroll: true });
     }
@@ -114,16 +118,17 @@
     function openVerdictEditor() {
         if (verdictEditor || !active?.verdictAccess || verdictBar.hidden) return;
         const frame = document.createElement("iframe");
-        frame.className = "wmsplus-opp-drawer wmsplus-verdict-editor";
+        frame.className = "wmsplus-history-verdict-editor";
         frame.title = "Вердикт WMS+ по ШК " + active.shk;
         frame.referrerPolicy = "no-referrer";
         frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
         frame.allow = "clipboard-write";
         frame.hidden = true;
-        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=7&verdictShk=" + active.shk;
+        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=8&inlineVerdict=1&verdictShk=" + active.shk;
         verdictEditor = { frame, shk: active.shk, timeout: setTimeout(closeVerdictEditor, 20000) };
         verdictButton.disabled = true;
-        document.body.append(frame);
+        verdictBar.setAttribute("aria-busy", "true");
+        verdictBar.append(frame);
     }
 
     function showTaskStatus(value) {
@@ -555,6 +560,7 @@
         const changed = product?.shk !== active?.shk || product?.historyAccess !== active?.historyAccess
             || product?.taskStatusAccess !== active?.taskStatusAccess || product?.verdictAccess !== active?.verdictAccess;
         if (changed) {
+            canAddVerdict = false;
             verdictBar.hidden = true;
             closeVerdictEditor();
             clearHistory();
@@ -624,8 +630,15 @@
             if (verdictEditor.shk !== readProduct()?.shk) { closeVerdictEditor(); return; }
             if (event.data?.type === "wmsplus-native-verdict-ready") {
                 clearTimeout(verdictEditor.timeout);
+                verdictBar.removeAttribute("aria-busy");
+                verdictButton.hidden = true;
                 verdictEditor.frame.hidden = false;
                 verdictEditor.frame.focus();
+            } else if (event.data?.type === "wmsplus-native-verdict-resize") {
+                const height = event.data.height;
+                if (Number.isFinite(height) && height > 0) {
+                    verdictEditor.frame.style.height = Math.min(800, Math.ceil(height)) + "px";
+                }
             } else if (event.data?.type === "wmsplus-native-verdict-closed") {
                 closeVerdictEditor();
             } else if (event.data?.type === "wmsplus-native-verdict-saved") {
@@ -651,7 +664,8 @@
             return;
         }
         if (active.taskStatusAccess) showTaskStatus(message.taskStatus);
-        verdictBar.hidden = !active.verdictAccess || message.canAddVerdict !== true;
+        canAddVerdict = active.verdictAccess && message.canAddVerdict === true;
+        verdictBar.hidden = !canAddVerdict && !verdictEditor;
         if (!enabled || !active.historyAccess) {
             closeRequest();
             return;

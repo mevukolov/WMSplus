@@ -6,14 +6,17 @@
     const drawer = ["notifications", "feed", "shift"].includes(requestedDrawer) ? requestedDrawer : "";
     const requestedShk = workspace && window.parent !== window ? new URLSearchParams(location.search).get("verdictShk") : "";
     const verdictShk = !drawer && /^[0-9]{6,32}$/.test(requestedShk || "") ? requestedShk : "";
+    const inlineVerdict = Boolean(verdictShk) && new URLSearchParams(location.search).get("inlineVerdict") === "1";
     const accessCode = workspace ? (drawer ? "wms_ext_" + drawer : "wms_ext_tasks") : "opp_tasks";
-    const loginParams = new URLSearchParams({ workspace: "opp", headerMenu: "7" });
+    const loginParams = new URLSearchParams({ workspace: "opp", headerMenu: "8" });
     if (drawer) loginParams.set("drawer", drawer);
     if (verdictShk) loginParams.set("verdictShk", verdictShk);
+    if (inlineVerdict) loginParams.set("inlineVerdict", "1");
     const loginUrl = workspace ? "search_login.html?" + loginParams + "#wmsPage=opp-workspace" : "search_login.html#wmsPage=opp";
     const root = document.documentElement;
     if (drawer) root.classList.add("wms-opp-drawer");
     if (verdictShk) root.classList.add("wms-native-verdict");
+    if (inlineVerdict) root.classList.add("wms-native-verdict-inline");
     root.classList.add("wms-opp-embed-pending");
     const notice = document.createElement("section");
     notice.className = "wms-opp-embed-notice";
@@ -78,5 +81,5 @@
         caption.textContent = "Не удалось проверить доступ к задачам ОПП. Откройте раздел ещё раз.";
         return null;
     });
-    window.wmsOppEmbed = { ready, signOut, workspace, drawer, verdictShk };
+    window.wmsOppEmbed = { ready, signOut, workspace, drawer, verdictShk, inlineVerdict };
 })();
