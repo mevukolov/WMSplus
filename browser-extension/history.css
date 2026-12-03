@@ -27,6 +27,7 @@ tr[data-wmsplus-history-tone="yellow"] { background-color: color-mix(in srgb, va
     background: transparent;
     color: var(--mat-sys-primary);
     cursor: pointer;
+    text-decoration: none;
     vertical-align: middle;
 }
 

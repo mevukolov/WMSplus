@@ -32,7 +32,7 @@
             if (data?.session) return true;
             localStorage.removeItem("user");
         }
-        window.location.replace("search_login.html" + linkedFragment);
+        window.location.replace("search_login.html" + (embeddedHistory ? "?itemHistory=2" : "") + linkedFragment);
         return null;
     }
 
@@ -65,8 +65,8 @@
                     return;
                 }
                 respond({
-                    events: data.map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type }) => ({
-                        at, label, actor_id, actor_name, comment, warehouse, incident_type,
+                    events: data.map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail }) => ({
+                        at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail,
                     })),
                 });
             } catch {

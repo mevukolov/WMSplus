@@ -182,6 +182,11 @@
         return timestamp.format(value).replace(", ", " ").replace(/,(\d{3})$/, ":$1");
     }
 
+    function historyActorName(value) {
+        const name = typeof value === "string" ? value.slice(0, 160).trim() : "";
+        return name === "Система" ? "wmsplus" : name;
+    }
+
     function presentEvent(label) {
         const separator = label.indexOf(" · ");
         const kind = separator === -1 ? label : label.slice(0, separator);
@@ -205,7 +210,12 @@
         icon.setAttribute("stroke-linejoin", "round");
         icon.setAttribute("aria-hidden", "true");
         const path = document.createElementNS(ns, "path");
-        path.setAttribute("d", kind === "plus" ? "M12 5v14M5 12h14" : "M4 5h16v11H9l-5 4zm4 4h8m-8 3h6");
+        const shapes = {
+            plus: "M12 5v14M5 12h14",
+            comment: "M4 5h16v11H9l-5 4zm4 4h8m-8 3h6",
+            envelope: "M3 5h18v14H3zM3 6l9 7 9-7",
+        };
+        path.setAttribute("d", shapes[kind]);
         icon.append(path);
         return icon;
     }
@@ -218,14 +228,43 @@
         openComment = null;
     }
 
-    function putComment(cell, text, row) {
+    function requestUrl(detail, text) {
+        const links = `${detail} ${text}`.match(/https?:\/\/[^\s<>"']+/gi) || [];
+        for (const candidate of [detail, ...links.map((link) => link.replace(/[.,;!?\)\]]+$/, ""))]) {
+            if (!/^https?:\/\/\S+$/i.test(candidate)) continue;
+            try {
+                const url = new URL(candidate);
+                if (!url.username && !url.password) return url.href;
+            } catch { /* Leave invalid URLs as text. */ }
+        }
+        return "";
+    }
+
+    function putComment(cell, text, row, sentRequest, requestDetail) {
+        const caption = sentRequest ? "Запрос" : "Комментарий";
+        const icon = sentRequest ? "envelope" : "comment";
+        if (sentRequest) {
+            const href = requestUrl(requestDetail, text);
+            if (href) {
+                const link = document.createElement("a");
+                link.className = "wmsplus-history-comment-button";
+                link.href = href;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.setAttribute("aria-label", "Открыть запрос в новой вкладке");
+                link.append(historyIcon(icon));
+                cell.append(link);
+                return;
+            }
+            text = [...new Set([requestDetail, text].filter(Boolean))].join("\n") || "Детали запроса отсутствуют.";
+        }
         if (!text) return;
         const button = document.createElement("button");
         button.type = "button";
         button.className = "wmsplus-history-comment-button";
-        button.setAttribute("aria-label", "Комментарий");
+        button.setAttribute("aria-label", caption);
         button.setAttribute("aria-expanded", "false");
-        button.append(historyIcon("comment"));
+        button.append(historyIcon(icon));
         button.addEventListener("click", () => {
             const wasOpen = openComment?.button === button;
             closeComment();
@@ -244,7 +283,7 @@
             const label = document.createElement("th");
             label.className = "mat-mdc-header-cell";
             label.scope = "col";
-            label.textContent = "Комментарий";
+            label.textContent = caption;
             copyTableScope(cell, label);
             head.append(label);
             const value = table.createTBody().insertRow().insertCell();
@@ -303,8 +342,9 @@
         };
         const rowFont = typography(firstNativeRow);
         const cellFonts = nativeCells.map(typography);
-        ordered.forEach(({ at, label, actorId, actorName, comment, warehouse }) => {
+        ordered.forEach(({ at, label, actorId, actorName, comment, warehouse, requestDetail = "" }) => {
             const { code, description, tone } = presentEvent(label);
+            const sentRequest = label.endsWith(" · Отправлен запрос");
             while (next < timedRows.length && (ascending ? timedRows[next].at <= at : timedRows[next].at >= at)) next++;
             const row = body.insertRow(timedRows[next]?.row.sectionRowIndex ?? -1);
             row.className = firstNativeRow?.className || "";
@@ -345,7 +385,7 @@
                 if (index === actorIdIndex) cell.textContent = actorId || "—";
                 if (index === actorNameIndex) cell.textContent = actorName || "—";
                 if (index === blockIndex) cell.textContent = warehouse || "—";
-                if (index === existingCommentIndex) putComment(cell, comment, row);
+                if (index === existingCommentIndex) putComment(cell, comment, row, sentRequest, requestDetail);
                 if (index === descriptionIndex && addComment) {
                     const commentCell = row.insertCell();
                     commentCell.className = cell.className;
@@ -353,7 +393,7 @@
                     commentCell.classList.remove("mat-column-state_descr", "cdk-column-state_descr");
                     commentCell.classList.add("wmsplus-comment");
                     Object.assign(commentCell.style, cellFonts[index]);
-                    putComment(commentCell, comment, row);
+                    putComment(commentCell, comment, row, sentRequest, requestDetail);
                 }
             });
         });
@@ -478,7 +518,7 @@
         closeRequest();
         const shk = active.shk;
         const requestId = crypto.randomUUID();
-        const url = searchPage + "#shk=" + shk + "&wmsHistory=" + requestId;
+        const url = searchPage + "?itemHistory=2#shk=" + shk + "&wmsHistory=" + requestId;
         const overlay = globalThis.wmsPlusShowSearchOverlay(url, (frame) => {
             if (request?.requestId === requestId) {
                 frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk }, searchOrigin);
@@ -530,12 +570,13 @@
         }
         events = message.events.slice(0, 100)
             .filter((entry) => typeof entry?.at === "string" && typeof entry.label === "string" && entry.label.length <= 160)
-            .map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type }) => ({
+            .map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail }) => ({
                 at: Date.parse(at),
                 label,
                 actorId: typeof actor_id === "string" && /^\d{1,32}$/.test(actor_id) ? actor_id : "",
-                actorName: typeof actor_name === "string" ? actor_name.slice(0, 160).trim() : "",
+                actorName: historyActorName(actor_name),
                 comment: typeof comment === "string" ? comment.slice(0, 2000).trim() : "",
+                requestDetail: typeof request_detail === "string" ? request_detail.slice(0, 2000).trim() : "",
                 warehouse: typeof warehouse === "string" ? warehouse.slice(0, 160).trim() : "",
                 incidentType: incidentTypes.has(incident_type) ? incident_type : "",
             }))
