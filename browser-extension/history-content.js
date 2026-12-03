@@ -12,6 +12,35 @@
     const commentCells = new Set();
     const expandedCells = new Map();
     const incidentTypes = new Map([["Два ШК", "two"], ["Пустая упаковка", "empty"]]);
+    const eventCodes = new Map([
+        ["Создана задача ОПП", "TASK"],
+        ["Задача ОПП переоткрыта", "REPN"],
+        ["Задача ОПП переоткрыта автоматически", "REPA"],
+        ["Задача ОПП закрыта автоматически", "TFIN"],
+        ["Найден товар без ШК", "FWSH"],
+        ["ШК добавлен в предсписок", "WOLS"],
+        ["Решение предсписка", "WOLD"],
+        ["КО · ШК получен", "KOTA"],
+        ["КО · Нет разделения", "KONO"],
+        ["КО · Вина исполнителя", "KOGT"],
+        ["КО · Отправлен запрос", "KOSM"],
+        ["КО · Требуется перенос", "KONR"],
+        ["КО · Отправлено на пересчет", "KOSR"],
+        ["КО · Заявка переоткрыта", "KORN"],
+        ["КО · Заявка переоткрыта автоматически", "KORA"],
+        ["Фиксация · Два ШК", "2SHK"],
+        ["Фиксация · Пустая упаковка", "2EPC"],
+    ]);
+    const verdictCodes = new Map([
+        ["Найден/Релиз/Списан", ["MOVE", "green"]],
+        ["Нет на МХ/Не найден", ["LOST", "red"]],
+        ["Отправлен на релиз", ["RELS", "yellow"]],
+        ["Отправлен на списание ревизией", ["REVT", "yellow"]],
+        ["Отправлен запрос", ["RQST", "yellow"]],
+        ["Аннулирование после списания", ["NLFY", "yellow"]],
+        ["Исключён из автосписания", ["EXLD"]],
+        ["Отправлен на аннулирование", ["NLST", "yellow"]],
+    ]);
     let active;
     let request;
     let specialOverlay;
@@ -34,6 +63,9 @@
         span { color: #525268; }
         ol { max-height: min(28vh, 240px); overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
         li { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0; padding: 6px 10px; border-radius: 6px; color: #242038; background: #f4efff; }
+        li[data-wmsplus-history-tone="green"] { background: #dcf4e4; }
+        li[data-wmsplus-history-tone="red"] { background: #ffe2e2; }
+        li[data-wmsplus-history-tone="yellow"] { background: #fff1ca; }
         time { color: #525268; font-variant-numeric: tabular-nums; }
     `);
     shadow.adoptedStyleSheets = [style];
@@ -150,6 +182,18 @@
         return timestamp.format(value).replace(", ", " ").replace(/,(\d{3})$/, ":$1");
     }
 
+    function presentEvent(label) {
+        const separator = label.indexOf(" · ");
+        const kind = separator === -1 ? label : label.slice(0, separator);
+        if (kind === "Задача ОПП завершена" || kind === "Задача ОПП отложена") {
+            const verdict = separator === -1 ? "" : label.slice(separator + 3);
+            const [code, tone] = verdictCodes.get(verdict) || ["WMS+"];
+            return { code, tone, description: verdict || "Вердикт недоступен" };
+        }
+        const code = eventCodes.get(label) || eventCodes.get(kind) || "WMS+";
+        return { code, description: label };
+    }
+
     function historyIcon(kind) {
         const ns = "http://www.w3.org/2000/svg";
         const icon = document.createElementNS(ns, "svg");
@@ -260,13 +304,14 @@
         const rowFont = typography(firstNativeRow);
         const cellFonts = nativeCells.map(typography);
         ordered.forEach(({ at, label, actorId, actorName, comment, warehouse }) => {
+            const { code, description, tone } = presentEvent(label);
             while (next < timedRows.length && (ascending ? timedRows[next].at <= at : timedRows[next].at >= at)) next++;
             const row = body.insertRow(timedRows[next]?.row.sectionRowIndex ?? -1);
             row.className = firstNativeRow?.className || "";
             row.classList.remove("expandable");
             copyTableScope(firstNativeRow, row);
             row.dataset.wmsplusHistoryEvent = "true";
-            row.style.backgroundColor = "#f4efff";
+            if (tone) row.dataset.wmsplusHistoryTone = tone;
             Object.assign(row.style, rowFont);
             if (rowHeight) row.style.height = rowHeight + "px";
             inserted.add(row);
@@ -289,14 +334,14 @@
                     const pill = document.createElement("span");
                     pill.className = "highlighting wmsplus-status-pill";
                     copyTableScope(nativeCells[index], pill);
-                    pill.textContent = "WMS+";
+                    pill.textContent = code;
                     Object.assign(pill.style, {
                         display: "inline", padding: "2px 8px", borderRadius: "10px",
                         backgroundColor: "#e9e1ff", color: "#4b28be", fontWeight: "inherit", fontSize: "inherit",
                     });
                     cell.append(pill);
                 }
-                if (index === descriptionIndex) cell.textContent = label;
+                if (index === descriptionIndex) cell.textContent = description;
                 if (index === actorIdIndex) cell.textContent = actorId || "—";
                 if (index === actorNameIndex) cell.textContent = actorName || "—";
                 if (index === blockIndex) cell.textContent = warehouse || "—";
@@ -317,11 +362,13 @@
 
     function drawFallback() {
         fallback.replaceChildren(...events.map(({ at, label, actorId, actorName, comment, warehouse }) => {
+            const { code, description, tone } = presentEvent(label);
             const item = document.createElement("li");
+            if (tone) item.dataset.wmsplusHistoryTone = tone;
             const time = document.createElement("time");
             time.dateTime = new Date(at).toISOString();
             time.textContent = formatTimestamp(at);
-            item.append(time, ["WMS+", label, warehouse, actorName, actorId && "ID " + actorId, comment].filter(Boolean).join(" · "));
+            item.append(time, [code, description, warehouse, actorName, actorId && "ID " + actorId, comment].filter(Boolean).join(" · "));
             return item;
         }));
     }
