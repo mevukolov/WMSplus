@@ -1,5 +1,20 @@
 (function () {
     const EXTENDED_MENU_ACCESS_CODE = "extended_menu";
+    const EXTENSION_ACCESS_GROUPS = [
+        ["Страницы расширения", [
+            ["wms_ext_tasks", "Задачи ОПП"],
+            ["wms_ext_roles", "Роли доступа WMS+"],
+        ]],
+        ["Функции расширения", [
+            ["wms_ext_search", "Поиск по ШК"],
+            ["wms_ext_history", "События WMS+ в истории товара"],
+            ["wms_ext_task_status", "Статус задачи в истории товара"],
+            ["wms_ext_notifications", "Уведомления"],
+            ["wms_ext_feed", "Лента без ШК"],
+            ["wms_ext_shift", "Пульс смены"],
+        ]],
+    ];
+    const extensionNames = new Map(EXTENSION_ACCESS_GROUPS.flatMap(([, accesses]) => accesses));
     // Mobile functions use the very same public.users.accesses array as
     // desktop pages.  Keeping these codes here (rather than adding fake rows
     // to public.pages) makes the two application contours explicit in SCUD.
@@ -84,7 +99,11 @@
         users.forEach(u => {
             const tr = document.createElement("tr");
 
-            for (const value of [u.id, u.fio || "", Array.isArray(u.accesses) ? u.accesses.join(", ") : ""]) {
+            const accesses = Array.isArray(u.accesses) ? u.accesses : [];
+            const labels = window.wmsAccessManagerEmbed
+                ? accesses.filter((code) => extensionNames.has(code)).map((code) => extensionNames.get(code))
+                : accesses;
+            for (const value of [u.id, u.fio || "", labels.join(", ") || "—"]) {
                 const cell = tr.insertCell();
                 cell.style.padding = "8px";
                 cell.textContent = value;
@@ -148,6 +167,27 @@
     // ===============================================
 
     function buildAccessCheckboxes(activePages = []) {
+        accessGroupsWrap.replaceChildren();
+        for (const [title, accesses] of EXTENSION_ACCESS_GROUPS) {
+            const group = document.createElement("fieldset");
+            group.className = "wms-extension-access-group";
+            const legend = document.createElement("legend");
+            legend.textContent = title;
+            group.append(legend);
+            for (const [code, name] of accesses) {
+                const label = document.createElement("label");
+                label.style.display = "block";
+                const checkbox = document.createElement("input");
+                checkbox.type = "checkbox";
+                checkbox.value = code;
+                checkbox.checked = activePages.includes(code);
+                label.append(checkbox, " ", name);
+                group.append(label);
+            }
+            accessGroupsWrap.append(group);
+        }
+        if (window.wmsAccessManagerEmbed) return;
+
         if (specialAccessesWrap) {
             specialAccessesWrap.innerHTML = "";
 
@@ -177,8 +217,6 @@
 
             specialAccessesWrap.appendChild(block);
         }
-
-        accessGroupsWrap.innerHTML = "";
 
         const mobileBlock = document.createElement("div");
         mobileBlock.style.marginBottom = "16px";
@@ -331,15 +369,14 @@
 
         if (window.wmsAccessManagerEmbed) {
             if (!editModeUserId) return;
-            const known = new Set(Array.from(checks, (check) => check.value));
-            const existing = users.find((user) => user.id === editModeUserId)?.accesses || [];
-            const { error } = await supabaseClient.from("users")
-                .update({ accesses: [...accesses, ...existing.filter((code) => !known.has(code))] })
-                .eq("id", editModeUserId);
+            const { error } = await supabaseClient.rpc("wms_set_extension_access", {
+                p_employee_id: String(editModeUserId), p_accesses: accesses,
+            });
             if (error) { MiniUI.toast("Ошибка сохранения", { type: "error" }); return; }
             MiniUI.toast("Сохранено", { type: "success" });
             closeModal();
             await loadUsers();
+            if (window.parent !== window) window.parent.postMessage({ type: "wmsplus-extension-access-updated" }, "https://wms.wbwh.tech");
             return;
         }
 
@@ -396,7 +433,7 @@
 
     (async () => {
         if (window.wmsAccessManagerEmbed && !(await window.wmsAccessManagerEmbed)) return;
-        await loadPages();
+        if (!window.wmsAccessManagerEmbed) await loadPages();
         await loadUsers();
     })();
 

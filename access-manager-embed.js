@@ -9,8 +9,8 @@
     window.wmsAccessManagerEmbed = (async () => {
         const { data: identity, error: authError } = await supabaseClient.auth.getUser();
         if (authError || !identity?.user) throw new Error("Войдите в WMS+ через профиль сотрудника.");
-        const { data, error } = await supabaseClient.rpc("wms_can_manage_access");
-        if (error || data !== true) throw new Error("Для этой страницы нужен доступ к управлению пользователями WMS+.");
+        const { data, error } = await supabaseClient.rpc("wms_has_extension_access", { p_access: "wms_ext_roles" });
+        if (error || data !== true) throw new Error("Для этой страницы нужен доступ «Роли доступа WMS+».");
         document.getElementById("m-fio").readOnly = true;
         status.remove();
         document.documentElement.classList.remove("access-manager-locked");

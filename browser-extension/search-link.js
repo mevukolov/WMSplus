@@ -4,7 +4,7 @@ export function normalizeBarcode(selection) {
 }
 
 export function searchUrl(barcode) {
-    const url = new URL("https://mevukolov.github.io/WMSplus/search.html");
+    const url = new URL("https://mevukolov.github.io/WMSplus/search.html?extensionSearch=1");
     const value = normalizeBarcode(barcode);
     if (value) url.hash = "shk=" + value;
     return url.href;

@@ -2,8 +2,14 @@
     const workspace = location.pathname.endsWith("/tasks-wms.html");
     if (!workspace && (window.parent === window || new URLSearchParams(location.search).get("wmsEmbed") !== "opp")) return;
 
-    const loginUrl = workspace ? "search_login.html?workspace=opp&headerMenu=2#wmsPage=opp-workspace" : "search_login.html#wmsPage=opp";
+    const requestedDrawer = workspace && window.parent !== window ? new URLSearchParams(location.search).get("drawer") : "";
+    const drawer = ["notifications", "feed", "shift"].includes(requestedDrawer) ? requestedDrawer : "";
+    const accessCode = workspace ? (drawer ? "wms_ext_" + drawer : "wms_ext_tasks") : "opp_tasks";
+    const loginParams = new URLSearchParams({ workspace: "opp", headerMenu: "3" });
+    if (drawer) loginParams.set("drawer", drawer);
+    const loginUrl = workspace ? "search_login.html?" + loginParams + "#wmsPage=opp-workspace" : "search_login.html#wmsPage=opp";
     const root = document.documentElement;
+    if (drawer) root.classList.add("wms-opp-drawer");
     root.classList.add("wms-opp-embed-pending");
     const notice = document.createElement("section");
     notice.className = "wms-opp-embed-notice";
@@ -40,8 +46,8 @@
         if (error) throw error;
         const accesses = Array.isArray(data?.accesses) ? data.accesses
             : String(data?.accesses || "").split(",").map((role) => role.trim());
-        if (!data || !accesses.includes("opp_tasks")) {
-            caption.textContent = "У этой учётной записи нет доступа к «Задачам ОПП».";
+        if (!data || !accesses.includes(accessCode)) {
+            caption.textContent = drawer ? "У этой учётной записи нет доступа к этой функции." : "У этой учётной записи нет доступа к «Задачам ОПП».";
             const switchAccount = document.createElement("button");
             switchAccount.type = "button";
             switchAccount.className = "btn btn-outline";
@@ -68,5 +74,5 @@
         caption.textContent = "Не удалось проверить доступ к задачам ОПП. Откройте раздел ещё раз.";
         return null;
     });
-    window.wmsOppEmbed = { ready, signOut };
+    window.wmsOppEmbed = { ready, signOut, workspace, drawer };
 })();

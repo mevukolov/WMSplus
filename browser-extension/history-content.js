@@ -125,12 +125,16 @@
             .map((item) => item.textContent.trim().match(/^Идентификатор товара\s+(\d{6,32})$/))
             .find(Boolean);
         const body = view.querySelector("table tbody");
-        return identifier ? { title, shk: identifier[1], body } : null;
+        return identifier ? {
+            title, shk: identifier[1], body,
+            historyAccess: document.body.hasAttribute("data-wmsplus-history-access"),
+            taskStatusAccess: document.body.hasAttribute("data-wmsplus-task-status-access"),
+        } : null;
     }
 
     function onHistoryPage() {
         return /^\/goods\/status\/history\/?$/.test(location.pathname)
-            && document.body.hasAttribute("data-wmsplus-signed-in")
+            && (document.body.hasAttribute("data-wmsplus-history-access") || document.body.hasAttribute("data-wmsplus-task-status-access"))
             && !document.querySelector("mat-sidenav-content[data-wmsplus-workspace-active]");
     }
 
@@ -435,7 +439,7 @@
 
     function showSpecial(type) {
         specialOverlay?.close();
-        const url = searchPage + "#shk=" + active.shk + "&wmsSpecial=" + incidentTypes.get(type);
+        const url = searchPage + "?extensionHistory=1#shk=" + active.shk + "&wmsSpecial=" + incidentTypes.get(type);
         specialOverlay = globalThis.wmsPlusShowSearchOverlay(url, null, {
             id: "wmsplus-extension-special",
             clipboardWrite: true,
@@ -475,7 +479,7 @@
     }
 
     function placeToggle() {
-        if (!onHistoryPage()) {
+        if (!onHistoryPage() || !document.body.hasAttribute("data-wmsplus-history-access")) {
             toggleLabel.remove();
             return;
         }
@@ -508,7 +512,8 @@
         placeToggle();
         const product = readProduct();
         if (!product && !active) return;
-        const changed = product?.shk !== active?.shk;
+        const changed = product?.shk !== active?.shk || product?.historyAccess !== active?.historyAccess
+            || product?.taskStatusAccess !== active?.taskStatusAccess;
         if (changed) {
             clearHistory();
             active = product;
@@ -523,7 +528,7 @@
         if (controls.parentElement !== product.title) product.title.append(controls);
         if (taskPill.parentElement !== product.title) product.title.insertBefore(taskPill, controls);
         if (changed) loadHistory();
-        if (!enabled) return;
+        if (!enabled || !product.historyAccess) return;
         const inline = drawRows(product.body);
         fallback.hidden = inline || !events.length;
         updateControls();
@@ -541,11 +546,13 @@
         closeRequest();
         const shk = active.shk;
         const requestId = crypto.randomUUID();
-        const includeHistory = enabled;
-        const url = searchPage + "?itemHistory=3#shk=" + shk + "&wmsHistory=" + requestId;
+        const includeHistory = enabled && active.historyAccess;
+        const includeTaskStatus = active.taskStatusAccess;
+        if (!includeHistory && !includeTaskStatus) return;
+        const url = searchPage + "?itemHistory=4#shk=" + shk + "&wmsHistory=" + requestId;
         const overlay = globalThis.wmsPlusShowSearchOverlay(url, (frame) => {
             if (request?.requestId === requestId) {
-                frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk, includeHistory }, searchOrigin);
+                frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk, includeHistory, includeTaskStatus }, searchOrigin);
             }
         }, {
             id: "wmsplus-extension-history-auth",
@@ -578,15 +585,15 @@
         if (message?.type !== "wmsplus-history-response" || message.requestId !== request.requestId
             || message.shk !== request.shk || message.shk !== readProduct()?.shk) return;
         if (message.status === "sign_in") {
-            if (!enabled) { closeRequest(); return; }
+            if (!enabled || !active.historyAccess) { closeRequest(); return; }
             clearTimeout(request.timeout);
             request.overlay.show();
             status.textContent = "Войдите в WMS+, чтобы загрузить историю.";
             updateControls();
             return;
         }
-        showTaskStatus(message.taskStatus);
-        if (!enabled) {
+        if (active.taskStatusAccess) showTaskStatus(message.taskStatus);
+        if (!enabled || !active.historyAccess) {
             closeRequest();
             return;
         }
@@ -644,7 +651,7 @@
         const observer = new MutationObserver(scheduleReconcile);
         observer.observe(document.body, {
             childList: true, subtree: true, characterData: true, attributes: true,
-            attributeFilter: ["class", "style", "hidden", "data-wmsplus-signed-in"],
+            attributeFilter: ["class", "style", "hidden", "data-wmsplus-history-access", "data-wmsplus-task-status-access"],
         });
         window.addEventListener("resize", scheduleReconcile);
         window.addEventListener("popstate", scheduleReconcile);

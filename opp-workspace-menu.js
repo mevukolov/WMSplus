@@ -6,10 +6,8 @@
         ["notifications", "tasksMenuNotifications"],
         ["feed", "tasksMenuFeed"],
         ["shift", "tasksMenuStaffStats"],
-        ["profile", "tasksMenuProfile"],
-        ["logout", "tasksMenuLogout"],
     ]);
-    const drawer = new URLSearchParams(location.search).get("drawer");
+    const drawer = window.wmsOppEmbed.drawer;
     const drawerControl = ["notifications", "feed", "shift"].includes(drawer) && controls.get(drawer);
     if (drawerControl) document.documentElement.classList.add("wms-opp-drawer");
 
@@ -29,8 +27,9 @@
                 if (event.origin !== corporateOrigin || event.source !== window.parent) return;
                 if (event.data?.type === "wmsplus-opp-menu-connect") sendState();
                 if (event.data?.type !== "wmsplus-opp-menu-action") return;
-                const id = controls.get(event.data.action);
-                if (id) document.getElementById(id)?.click();
+                const action = event.data.action;
+                if (!["notifications", "feed", "shift"].includes(action) || !user.accesses.includes("wms_ext_" + action)) return;
+                if (!drawer || drawer === action) document.getElementById(controls.get(action))?.click();
             });
 
             function dismiss() {

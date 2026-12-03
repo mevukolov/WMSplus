@@ -25918,7 +25918,20 @@
     }
 
     const start = () => {
-        if (window.wmsOppEmbed) void window.wmsOppEmbed.ready.then((user) => { if (user) init(); });
+        if (window.wmsOppEmbed) void window.wmsOppEmbed.ready.then((user) => {
+            if (!user) return;
+            const drawer = window.wmsOppEmbed.drawer;
+            if (!drawer) {
+                init();
+                return;
+            }
+            initEvents();
+            initTasksHeaderMenu();
+            if (drawer === "notifications") {
+                void loadPrintAlertState();
+                void refreshWritebackFailures();
+            }
+        });
         else init();
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

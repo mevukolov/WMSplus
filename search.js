@@ -19,6 +19,9 @@
     const linkedShk = /^[0-9]{6,32}$/.test(fragmentShk) ? fragmentShk : "";
     const historyRequestId = fragment.get("wmsHistory") || "";
     const embeddedHistory = linkedShk && window.parent !== window && /^[0-9a-f-]{36}$/i.test(historyRequestId);
+    const params = new URLSearchParams(location.search);
+    const extensionSearch = params.get("extensionSearch") === "1";
+    const extensionHistory = params.get("extensionHistory") === "1";
     const specialType = ({ two: "Два ШК", empty: "Пустая упаковка" })[fragment.get("wmsSpecial")];
     const linkedSpecial = linkedShk && typeof specialType === "string";
     const linkedFragment = linkedShk ? "#shk=" + linkedShk
@@ -29,10 +32,16 @@
         if (!supabaseClient) return false;
         if (localStorage.getItem("user")) {
             const { data } = await supabaseClient.auth.getSession();
-            if (data?.session) return true;
+            if (data?.session) {
+                if (!extensionSearch) return true;
+                const { data: allowed, error } = await supabaseClient.rpc("wms_has_extension_access", { p_access: "wms_ext_search" });
+                return !error && allowed === true;
+            }
             localStorage.removeItem("user");
         }
-        window.location.replace("search_login.html" + (embeddedHistory ? "?itemHistory=3" : "") + linkedFragment);
+        const mode = embeddedHistory ? "?itemHistory=4"
+            : extensionSearch ? "?extensionSearch=1" : extensionHistory ? "?extensionHistory=1" : "";
+        window.location.replace("search_login.html" + mode + linkedFragment);
         return null;
     }
 
@@ -60,8 +69,8 @@
                     return;
                 }
                 const [history, task] = await Promise.allSettled([
-                    request.includeHistory === false ? { data: [] } : supabaseClient.rpc("wms_embedded_item_history", { p_shk: linkedShk }),
-                    supabaseClient.rpc("wms_embedded_item_task_status", { p_shk: linkedShk }),
+                    request.includeHistory === false ? { data: [] } : supabaseClient.rpc("wms_extension_item_history", { p_shk: linkedShk }),
+                    request.includeTaskStatus === false ? { data: null } : supabaseClient.rpc("wms_embedded_item_task_status", { p_shk: linkedShk }),
                 ]);
                 const taskStatus = task.status === "fulfilled" && !task.value.error ? task.value.data : undefined;
                 const { data, error } = history.status === "fulfilled" ? history.value : {};
@@ -161,7 +170,9 @@
         document.addEventListener("keydown", (event) => { if (event.key === "Escape") close(); });
         let rows = [];
         try {
-            const { data, error } = await supabaseClient.rpc("wms_embedded_item_history", { p_shk: linkedShk });
+            const { data, error } = await supabaseClient.rpc(
+                extensionHistory ? "wms_extension_item_history" : "wms_embedded_item_history", { p_shk: linkedShk }
+            );
             if (error) throw error;
             rows = (data || []).filter((row) => row.incident_type === specialType);
             notice.textContent = "";
@@ -275,6 +286,10 @@
     }
 
     async function runSearch() {
+        if (extensionSearch && !(await searchSession)) {
+            setStatus("У этой учётной записи нет доступа к поиску расширения.", true);
+            return;
+        }
         if (state.searching) return;
         const query = normalizeText($("searchInput").value);
         const date = normalizeText($("filterDate").value) || null;
@@ -685,7 +700,8 @@
             else setTimeout(() => searchInput.focus({ preventScroll: true }), 50);
         }
         void searchSession.then((available) => {
-            if (available === false) setStatus("Не удалось проверить вход в WMS+. Откройте поиск в отдельной вкладке.", true);
+            if (available === false) setStatus(extensionSearch ? "У этой учётной записи нет доступа к поиску расширения."
+                : "Не удалось проверить вход в WMS+. Откройте поиск в отдельной вкладке.", true);
             if (available && linkedSpecial) void showLinkedSpecial();
             else if (available && linkedShk && !embeddedHistory && searchInput?.value === linkedShk) void runSearch();
         });

@@ -1,0 +1,45 @@
+body.wms-extension-roles {
+    display: flex;
+    box-sizing: border-box;
+    height: 100dvh;
+    padding: clamp(8px, 1.2vw, 20px);
+    overflow: hidden;
+}
+
+.wms-extension-roles :is(.header, #sidebar, #menu-overlay, #btn-add-user, button[data-act="del"], .mb:has(#m-pass)) {
+    display: none !important;
+}
+
+.wms-extension-roles > main.wrap {
+    width: 100%;
+    max-width: none !important;
+    min-width: 0;
+    min-height: 0;
+    margin: 0 !important;
+    padding: 0;
+}
+
+.wms-extension-roles .access-manager-card {
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    box-sizing: border-box;
+}
+
+.wms-extension-roles .table-wrapper {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    overflow: auto;
+}
+
+.wms-extension-roles thead th { position: sticky; top: 0; background: #f7f7f7; }
+.wms-extension-roles td:first-child { white-space: nowrap; }
+.wms-extension-roles td:nth-child(2) { min-width: 160px; }
+.wms-extension-roles td:nth-child(3) { width: 65%; }
+.wms-extension-roles .modal-content { max-height: calc(100dvh - 24px); overflow: auto; }
+.wms-extension-roles .access-manager-status { margin: 2rem auto; }
+.wms-extension-access-group { margin: 0 0 12px; padding: 8px 12px; border: 1px solid #e1dbea; border-radius: 12px; }
+.wms-extension-access-group legend { padding: 0 5px; font-weight: 700; }
+.wms-extension-access-group label { padding: 4px 0; cursor: pointer; }
+.access-manager-locked body > :not(.access-manager-status) { display: none !important; }
