@@ -8,7 +8,7 @@
     const verdictShk = !drawer && /^[0-9]{6,32}$/.test(requestedShk || "") ? requestedShk : "";
     const inlineVerdict = Boolean(verdictShk) && new URLSearchParams(location.search).get("inlineVerdict") === "1";
     const accessCode = workspace ? (drawer && drawer !== "taskbook" ? "wms_ext_" + drawer : "wms_ext_tasks") : "opp_tasks";
-    const loginParams = new URLSearchParams({ workspace: "opp", headerMenu: "14" });
+    const loginParams = new URLSearchParams({ workspace: "opp", headerMenu: "15" });
     if (drawer) loginParams.set("drawer", drawer);
     if (verdictShk) loginParams.set("verdictShk", verdictShk);
     if (inlineVerdict) loginParams.set("inlineVerdict", "1");

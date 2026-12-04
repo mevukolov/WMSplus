@@ -212,3 +212,12 @@ button.wms-taskbook-row[aria-current="true"] { background: #eae2ff; border-color
 html.wms-taskbook-page #actualizeTasksModal { padding: 0; }
 html.wms-taskbook-page #actualizeTasksModal .actualize-drawer { width: 100%; max-width: 100%; }
 .wms-native-verdict-inline #taskVerdictPopup { display: none; }
+
+.wms-taskbook-home button.wms-taskbook-row.is-empty {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    color: #b7c0cc;
+}
+.wms-taskbook-home .wms-taskbook-row.is-empty small { color: inherit; }
+.wms-taskbook-tabs button.is-empty { color: #a7b0be; }
+.wms-taskbook-tabs button.is-empty[aria-pressed="true"] { background: #eae2ff; }

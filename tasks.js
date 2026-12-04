@@ -11332,6 +11332,7 @@
         function addRow(label, note, onClick, price, count, shk) {
             const row = document.createElement(onClick ? "button" : "div");
             row.className = "wms-taskbook-row";
+            row.classList.toggle("is-empty", count === 0);
             if (shk) row.dataset.taskbookShk = shk;
             const title = document.createElement("strong");
             title.textContent = label;
@@ -11415,6 +11416,7 @@
                 const tab = document.createElement("button");
                 tab.type = "button";
                 tab.textContent = zone + " · " + count;
+                tab.classList.toggle("is-empty", count === 0);
                 tab.setAttribute("aria-pressed", String(zone === view.zone));
                 tab.addEventListener("click", () => { view = { mode: view.mode, zone }; render(); });
                 return tab;
