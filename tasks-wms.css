@@ -112,11 +112,11 @@ html.wms-native-verdict-inline #taskDetailModal .task-detail-card {
 .wms-native-verdict-inline .task-verdict-popup.is-inline {
     position: relative;
     inset: auto;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-    min-width: 0;
-    max-width: none;
-    margin-top: 6px;
-    box-shadow: none;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: min(240px, 100%);
+    max-width: min(300px, 100%);
+    width: max-content;
+    margin: 0 0 4px 4px;
     animation: wmsInlineVerdictOptions .22s ease-out both;
 }
 @keyframes wmsInlineVerdictOptions {
@@ -138,7 +138,7 @@ html.wms-taskbook-page body { display: block; padding: 0; margin: 0; }
 html.wms-taskbook-page body > :not(.wms-taskbook, .wms-opp-embed-notice) { display: none; }
 .wms-taskbook {
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
     gap: 12px;
     box-sizing: border-box;
     width: 100%;
@@ -167,7 +167,7 @@ html.wms-taskbook-page body > :not(.wms-taskbook, .wms-opp-embed-notice) { displ
     cursor: pointer;
 }
 .wms-taskbook-tabs button[aria-pressed="true"] { color: #fff; background: #623cea; }
-.wms-taskbook-list { grid-row: 3; display: grid; align-content: start; gap: 7px; overflow-y: auto; overscroll-behavior: contain; }
+.wms-taskbook-list { grid-row: 4; display: grid; align-content: start; gap: 7px; overflow-y: auto; overscroll-behavior: contain; }
 .wms-taskbook-list h2 { margin: 0 0 4px; font-size: 15px; }
 .wms-taskbook-row {
     display: grid;
@@ -194,3 +194,29 @@ button.wms-taskbook-row:hover { background: #f0ebff; }
 .wms-taskbook-home .wms-taskbook-row { min-height: 65px; padding: 12px; }
 .wms-taskbook-tare-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .wms-taskbook-count { font-weight: 800; white-space: nowrap; }
+
+.wms-native-verdict-inline #taskDetailStatus:empty,
+.wms-native-verdict-inline #taskComposeBelowRow:not(.is-expanded) { display: none; }
+.wms-native-verdict-inline .task-compose-line { display: flex; align-items: center; gap: 8px; }
+.wms-native-verdict-inline .task-compose-line > #taskComposeBar { flex: 1; min-width: 0; }
+.wms-taskbook-modes {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
+    background: #f3f1f8;
+}
+.wms-taskbook-modes button {
+    flex: 1;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: #514968;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+.wms-taskbook-modes button[data-mode="inactive"] { flex: 0 0 34px; }
+.wms-taskbook-modes button[aria-pressed="true"] { background: white; color: #4627b2; box-shadow: 0 1px 5px #24203820; }
+button.wms-taskbook-row[aria-current="true"] { background: #eae2ff; border-color: #7855e7; }

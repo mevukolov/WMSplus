@@ -125,7 +125,7 @@
         frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
         frame.allow = "clipboard-write";
         frame.hidden = true;
-        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=8&inlineVerdict=1&verdictShk=" + active.shk;
+        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=13&inlineVerdict=1&verdictShk=" + active.shk;
         verdictEditor = { frame, shk: active.shk, timeout: setTimeout(closeVerdictEditor, 20000) };
         verdictButton.disabled = true;
         verdictBar.setAttribute("aria-busy", "true");

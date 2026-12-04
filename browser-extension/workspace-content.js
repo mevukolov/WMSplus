@@ -1,5 +1,5 @@
 (() => {
-    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=12", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
+    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=13", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
     const workspaceOrigin = new URL(tasksPage.url).origin;
     const rolesPage = {
         url: workspaceOrigin + "/WMSplus/access-manager-wms.html?v=3",
@@ -513,6 +513,18 @@
         syncSelection();
     }
 
+    function syncTaskbookShk() {
+        const drawer = activeDrawer;
+        if (drawer?.action !== "taskbook" || drawer.frame.hidden) return;
+        const spans = document.querySelectorAll("app-goods-history app-goods-title > span");
+        const query = new URLSearchParams(location.search).get("id");
+        const title = [...spans].map((span) => span.textContent.trim().match(/^Идентификатор товара (\d{6,32})$/)?.[1]).find(Boolean);
+        const shk = location.pathname.replace(/\/$/, "") === "/goods/status/history" && title && (!query || title === query) ? title : "";
+        if (drawer.shk === shk) return;
+        drawer.shk = shk;
+        drawer.frame.contentWindow?.postMessage({ type: "wmsplus-taskbook-current-shk", shk }, workspaceOrigin);
+    }
+
     function reconcile() {
         pendingFrame = 0;
         if (taskbookNavigation) {
@@ -524,6 +536,7 @@
         if (activeDrawer && activeDrawer.action !== "taskbook" && activeDrawer.address !== location.href) closeDrawer();
         if (activeWorkspace && (!activeWorkspace.panel.isConnected || activeWorkspace.address !== location.href)) closeWorkspace();
         if (canUseTasks && getNativeExit() && !activeDrawer && sessionStorage.getItem(taskbookKey) === "1") openDrawer("taskbook");
+        syncTaskbookShk();
         placeProfileLogin();
         reconcileMenu();
         syncWorkspaceHeader();
@@ -574,6 +587,8 @@
             else if (event.data?.type === "wmsplus-opp-menu-state") {
                 clearTimeout(activeDrawer.timeout);
                 activeDrawer.frame.hidden = false;
+                delete activeDrawer.shk;
+                syncTaskbookShk();
                 syncWorkspaceHeader();
                 activeDrawer.frame.focus();
             }

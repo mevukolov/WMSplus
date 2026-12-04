@@ -7770,17 +7770,19 @@
         return row;
     }
 
-    async function fetchWmsTaskRows(db, mode) {
+    async function fetchWmsTaskRows(db, mode, lightInactive = false) {
         if (mode === "inactive") {
             const { data, error } = await db
                 .from(WMS_TASKS_TABLE)
-                .select(WMS_TASK_SELECT_COLUMNS)
+                .select(lightInactive ? WMS_TASK_LIST_COLUMNS : WMS_TASK_SELECT_COLUMNS)
                 .eq("is_deleted", false)
                 .in("task_status", ["Завершено", "Отложено"])
                 .order("updated_at", { ascending: false })
                 .limit(INACTIVE_TASK_ROW_LIMIT);
             if (error) throw error;
-            return Array.isArray(data) ? data : [];
+            const rows = Array.isArray(data) ? data : [];
+            if (lightInactive) rows.forEach(hydrateLightTaskRow);
+            return rows;
         }
         const isLightActive = mode === "active";
         const selectColumns = isLightActive ? WMS_TASK_LIST_COLUMNS : WMS_TASK_SELECT_COLUMNS;
@@ -9129,9 +9131,9 @@
         return normalizeText(row && row.task_type) === "Чистые списания";
     }
 
-    function reviewGroupedRows() {
+    function reviewGroupedRows(rows = state.review.rows) {
         const grouped = new Map(activeReviewZones().map((section) => [section, []]));
-        (state.review.rows || []).forEach((row) => {
+        (rows || []).forEach((row) => {
             if (isPrespisokTask(row) || requestSectionName(row) || isPureLossesZoneTask(row)) return;
             const section = grouped.has(taskSectionName(row)) ? taskSectionName(row) : "Другие задачи";
             grouped.get(section).push(row);
@@ -9139,9 +9141,9 @@
         return grouped;
     }
 
-    function requestsGroupedRows() {
+    function requestsGroupedRows(rows = state.review.rows, koRows = state.ko.rows) {
         const grouped = new Map(REQUEST_SECTIONS.map((section) => [section, []]));
-        (state.review.rows || []).forEach((row) => {
+        (rows || []).forEach((row) => {
             if (isPrespisokTask(row)) {
                 grouped.get("2-я линия предсписка").push(row);
                 return;
@@ -9149,7 +9151,7 @@
             const section = requestSectionName(row);
             if (section && grouped.has(section)) grouped.get(section).push(row);
         });
-        grouped.set(KO_SECTION, state.ko.rows.filter((row) => !koIsDeferred(row)).map(koRequestListRow));
+        grouped.set(KO_SECTION, koRows.filter((row) => !koIsDeferred(row)).map(koRequestListRow));
         return grouped;
     }
 
@@ -11292,22 +11294,27 @@
         const corporateOrigin = "https://wms.wbwh.tech";
         const send = (type, fields = {}) => window.parent.postMessage({ type, ...fields }, corporateOrigin);
         const storageKey = "wmsplus-taskbook-view:" + user.id;
-        const snapshotKey = "wmsplus-taskbook-snapshot-v2:" + user.id;
+        const snapshotKey = "wmsplus-taskbook-snapshot-v3:" + user.id;
         let view = {};
         try { view = JSON.parse(sessionStorage.getItem(storageKey) || "{}") || {}; } catch {}
-        let groups;
+        let queues;
+        const modes = new Map([["inactive", "Неактивные задачи"], ["review", "Предразбор"], ["tasks", "Задачи"]]);
+        let activeShk = "";
+        view.mode = modes.has(view.mode) ? view.mode : "review";
         const tareDetails = new Map();
         let koUnavailable = false;
+        let inactiveUnavailable = false;
         const panel = document.createElement("section");
         panel.className = "wms-taskbook";
         panel.setAttribute("aria-label", "Задачник");
         panel.innerHTML = "<header class='wms-taskbook-head'><button type='button' class='btn btn-square' data-back aria-label='Назад' hidden>←</button>"
             + "<h1>Задачник</h1><button type='button' class='btn btn-square' data-refresh aria-label='Обновить список' title='Обновить список'>↻</button>"
             + "<button type='button' class='btn btn-square' data-close aria-label='Закрыть задачник'>×</button></header>"
-            + "<nav class='wms-taskbook-tabs' aria-label='Участки'></nav><div class='wms-taskbook-list' aria-live='polite'></div>";
+            + "<nav class='wms-taskbook-modes' aria-label='Очереди задач'></nav><nav class='wms-taskbook-tabs' aria-label='Участки'></nav><div class='wms-taskbook-list' aria-live='polite'></div>";
         const back = panel.querySelector("[data-back]");
         const refresh = panel.querySelector("[data-refresh]");
-        const tabs = panel.querySelector("nav");
+        const modeBar = panel.querySelector(".wms-taskbook-modes");
+        const tabs = panel.querySelector(".wms-taskbook-tabs");
         const list = panel.querySelector(".wms-taskbook-list");
 
         function persist() {
@@ -11320,9 +11327,10 @@
             send("wmsplus-open-native-item-history", { shk });
         }
 
-        function addRow(label, note, onClick, price, count) {
+        function addRow(label, note, onClick, price, count, shk) {
             const row = document.createElement(onClick ? "button" : "div");
             row.className = "wms-taskbook-row";
+            if (shk) row.dataset.taskbookShk = shk;
             const title = document.createElement("strong");
             title.textContent = label;
             const caption = document.createElement("small");
@@ -11333,7 +11341,7 @@
             if (count !== undefined) {
                 const total = document.createElement("strong");
                 total.className = "wms-taskbook-count";
-                total.textContent = "Задач: " + count;
+                total.textContent = String(count);
                 row.append(total);
             } else if (price !== undefined) row.append(priceBadge(price));
             if (onClick) {
@@ -11369,7 +11377,7 @@
             const details = tareDetails.get(task.id);
             task.shks.forEach((shk) => {
                 const item = details?.get(shk);
-                addRow("ШК " + shk, "Последний статус: " + (item?.status || "—"), () => openHistory(shk), item?.price ?? null);
+                addRow("ШК " + shk, "Последний статус: " + (item?.status || "—"), () => openHistory(shk), item?.price ?? null, undefined, shk);
             });
             if (tareDetails.has(task.id)) return;
             tareDetails.set(task.id, null);
@@ -11389,79 +11397,110 @@
         }
 
         function render() {
-            if (!groups) return;
-            if (view.zone && !groups.has(view.zone)) view = {};
-            const rows = groups.get(view.zone) || [];
+            if (!queues) return;
+            const groups = queues.get(view.mode);
+            if (view.zone && !groups.has(view.zone)) view = { mode: view.mode };
+            const sortedGroups = [...groups].sort((a, b) => b[1].count - a[1].count);
+            for (const button of modeBar.querySelectorAll("button")) {
+                button.setAttribute("aria-pressed", String(button.dataset.mode === view.mode));
+            }
+            const rows = groups.get(view.zone)?.rows || [];
             const task = rows.find((row) => row.id === view.taskId);
             if (!task) delete view.taskId;
             back.hidden = !view.zone;
             tabs.hidden = !view.zone || Boolean(task);
-            tabs.replaceChildren(...[...groups].map(([zone, items]) => {
+            tabs.replaceChildren(...sortedGroups.map(([zone, { count }]) => {
                 const tab = document.createElement("button");
                 tab.type = "button";
-                tab.textContent = zone + " · " + items.length;
+                tab.textContent = zone + " · " + count;
                 tab.setAttribute("aria-pressed", String(zone === view.zone));
-                tab.addEventListener("click", () => { view = { zone }; render(); });
+                tab.addEventListener("click", () => { view = { mode: view.mode, zone }; render(); });
                 return tab;
             }));
             list.replaceChildren();
             list.classList.remove("wms-taskbook-home");
-            if (!view.zone) {
+            if (view.mode === "inactive" && inactiveUnavailable) {
+                list.textContent = "Не удалось загрузить неактивные задачи. Нажмите «Обновить список».";
+            } else if (!view.zone) {
                 list.classList.add("wms-taskbook-home");
-                for (const [zone, items] of groups) {
+                for (const [zone, { rows: items, count }] of sortedGroups) {
                     const amount = items.reduce((sum, item) => sum + (item.price || 0), 0);
-                    addRow(zone, formatMoney(amount), () => { view = { zone }; render(); }, undefined, items.length);
+                    addRow(zone, formatMoney(amount), () => { view = { mode: view.mode, zone }; render(); }, undefined, count);
                 }
             } else if (task) {
                 renderTare(task);
             } else if (koUnavailable && view.zone === KO_SECTION) {
                 list.textContent = "Не удалось загрузить заявки КО. Нажмите «Обновить список».";
             } else if (!rows.length) {
-                list.textContent = "На участке нет активных задач.";
+                list.textContent = "В этой группе нет задач.";
             } else {
                 rows.forEach((row) => {
-                    const open = row.tare ? () => { view = { zone: view.zone, taskId: row.id, taskListScroll: list.scrollTop }; render(); }
+                    const open = row.tare ? () => { view = { mode: view.mode, zone: view.zone, taskId: row.id, taskListScroll: list.scrollTop }; render(); }
                         : row.shks.length ? () => openHistory(row.shks[0]) : null;
                     const note = row.tare ? row.shks.length + " ШК · Открыть список →"
                         : row.shks[0] ? "ШК " + row.shks[0] + " · Открыть историю →" : "ШК пока отсутствует";
-                    addRow(row.title, note, open, row.price);
+                    addRow(row.title, note, open, row.price, undefined, row.tare ? null : row.shks[0]);
                 });
             }
             tabs.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
             list.scrollTop = Number(view.scroll) || 0;
+            highlightCurrentShk();
             persist();
+        }
+
+        function highlightCurrentShk() {
+            for (const button of list.querySelectorAll("button[data-taskbook-shk]")) {
+                if (button.dataset.taskbookShk === activeShk) button.setAttribute("aria-current", "true");
+                else button.removeAttribute("aria-current");
+            }
         }
 
         async function load() {
             refresh.disabled = true;
-            if (!groups) list.innerHTML = mobileCurveLoaderHtml("Загружаем задачи…", "wmsTaskbookLoader");
+            if (!queues) list.innerHTML = mobileCurveLoaderHtml("Загружаем задачи…", "wmsTaskbookLoader");
             try {
                 const db = supabaseDb();
-                const [rows, ko] = await Promise.all([
+                const [rows, ko, inactiveData] = await Promise.all([
                     fetchReviewTaskRows(db),
                     db.rpc("wms_ko_review_queue").then((response) => response, () => ({ error: true })),
+                    Promise.all([fetchWmsTaskRows(db, "inactive", true), fetchInactiveTaskCounts(db)])
+                        .catch((error) => { console.warn("taskbook inactive load failed:", error); return null; }),
                     loadReviewZones(),
                 ]);
                 koUnavailable = Boolean(ko.error);
-                groups = new Map([...new Set([...activeReviewZones(), ...REQUEST_SECTIONS, "Предсписок", "Чистые списания", KO_SECTION])]
-                    .map((zone) => [zone, []]));
-                const barcodeList = (values) => [...new Set(values.filter((shk) => typeof shk === "string" && /^[0-9]{6,32}$/.test(shk)))];
-                for (const row of rows) {
-                    const zone = isPrespisokTask(row) ? "Предсписок" : isPureLossesZoneTask(row) ? "Чистые списания"
-                        : requestSectionName(row) || taskSectionName(row);
-                    const shks = barcodeList(row.source_shk_ids || []);
-                    const tare = shks.length > 1 || (shks.length > 0 && isTareTask(row));
-                    if (!groups.has(zone)) groups.set(zone, []);
-                    groups.get(zone).push({ id: row.id, title: displayTaskTitle(row), shks, tare, tareId: normalizeIdentifier(row.source_tare_id), price: reviewPrice(row) });
+                inactiveUnavailable = !inactiveData;
+                const [inactive, counts] = inactiveData || [[], {}];
+                const koShks = new Map((ko.data || []).map((row) => [row.id, row.shk]));
+                function makeGroups(grouped, totals = {}) {
+                    return new Map([...grouped].map(([zone, items]) => [zone, {
+                        count: totals[zone] ?? items.length,
+                        rows: items.map((row) => {
+                            const shks = [...new Set((row.source_shk_ids || [koShks.get(row.id)]).filter((shk) => /^\d{6,32}$/.test(shk)))];
+                            return {
+                                id: row.id, title: displayTaskTitle(row), shks,
+                                tare: shks.length > 1 || (shks.length > 0 && isTareTask(row)),
+                                tareId: normalizeIdentifier(row.source_tare_id), price: reviewPrice(row),
+                            };
+                        }),
+                    }]));
                 }
-                for (const row of ko.data || []) {
-                    if (["Завершено", "Отложено"].includes(koTaskStatus(row))) continue;
-                    groups.get(KO_SECTION).push({ id: row.id, title: koRequestListRow(row).title, shks: barcodeList([row.shk]), price: row.writeoff_amount == null ? null : Number(row.writeoff_amount) });
-                }
-                try { sessionStorage.setItem(snapshotKey, JSON.stringify({ at: Date.now(), groups: [...groups], koUnavailable })); } catch {}
+                const waiting = "Ожидают переоткрытия";
+                const completed = "Разбор завершен";
+                const inactiveGroups = new Map([[waiting, inactive.filter(isWaitingReopenTask)], [completed, inactive.filter(isCompletedTask)]]);
+                const koRows = (ko.data || []).filter((row) => koTaskStatus(row) !== "Завершено");
+                queues = new Map([
+                    ["inactive", makeGroups(inactiveGroups, { [waiting]: counts.deferred, [completed]: counts.completed })],
+                    ["review", makeGroups(reviewGroupedRows(rows))],
+                    ["tasks", makeGroups(requestsGroupedRows(rows, koRows))],
+                ]);
+                try {
+                    sessionStorage.setItem(snapshotKey, JSON.stringify({
+                        at: Date.now(), queues: [...queues].map(([mode, groups]) => [mode, [...groups]]), koUnavailable, inactiveUnavailable,
+                    }));
+                } catch {}
                 render();
             } catch (error) {
-                if (groups) {
+                if (queues) {
                     render();
                     const warning = document.createElement("p");
                     warning.textContent = "Не удалось обновить задачи. Показан предыдущий список.";
@@ -11474,22 +11513,38 @@
         }
 
         list.addEventListener("scroll", persist, { passive: true });
-        back.addEventListener("click", () => { view = view.taskId ? { zone: view.zone, scroll: view.taskListScroll } : {}; render(); });
+        back.addEventListener("click", () => { view = view.taskId ? { mode: view.mode, zone: view.zone, scroll: view.taskListScroll } : { mode: view.mode }; render(); });
         refresh.addEventListener("click", load);
         const close = () => send("wmsplus-opp-drawer-closed");
         panel.querySelector("[data-close]").addEventListener("click", close);
         document.addEventListener("keydown", (event) => {
             if (event.key === "Escape") close();
         });
+        for (const [mode, label] of modes) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.dataset.mode = mode;
+            button.textContent = mode === "inactive" ? "◌" : label;
+            button.setAttribute("aria-label", label);
+            button.setAttribute("aria-pressed", String(mode === view.mode));
+            button.addEventListener("click", () => { view = { mode }; render(); });
+            modeBar.append(button);
+        }
+        window.addEventListener("message", (event) => {
+            if (event.origin !== corporateOrigin || event.source !== window.parent || event.data?.type !== "wmsplus-taskbook-current-shk") return;
+            activeShk = event.data.shk;
+            highlightCurrentShk();
+        });
         document.body.append(panel);
         try {
             const snapshot = JSON.parse(sessionStorage.getItem(snapshotKey) || "null");
-            if (snapshot && Date.now() - snapshot.at < 120000 && Array.isArray(snapshot.groups)) {
-                groups = new Map(snapshot.groups);
+            if (snapshot && Date.now() - snapshot.at < 120000 && Array.isArray(snapshot.queues)) {
+                queues = new Map(snapshot.queues.map(([mode, groups]) => [mode, new Map(groups)]));
                 koUnavailable = Boolean(snapshot.koUnavailable);
+                inactiveUnavailable = Boolean(snapshot.inactiveUnavailable);
                 render();
             }
-        } catch { groups = null; }
+        } catch { queues = null; }
         send("wmsplus-opp-menu-state");
         void load();
     }
@@ -13687,6 +13742,9 @@
             && !(row.__syntheticShk && isPureLossesZoneTask(row))
             ? "<button id='openDeferTaskBtn' class='btn btn-square task-compose-defer' type='button' title='Отложить задачу' aria-label='Отложить задачу'>◴</button>"
             : "";
+        const inlineDefer = Boolean(window.wmsOppEmbed?.inlineVerdict && deferAction);
+        const lineStart = inlineDefer ? "<div class='task-compose-line'>" : "";
+        const lineEnd = inlineDefer ? deferAction + "</div>" : "";
         // Regular (non-incoming-flow) read-only tasks show nothing here --
         // the verdict/comment/who-completed-it is already in the history
         // feed above, and duplicating it in a second box read the same
@@ -13702,19 +13760,19 @@
                 : "")
             : incomingFlow
             ? "<div class='task-form task-compose'>"
-                + "<div class='task-compose-bar' id='taskComposeBar'>"
-                + verdictPickerHtml + deferAction
+                + lineStart + "<div class='task-compose-bar' id='taskComposeBar'>"
+                + verdictPickerHtml + (inlineDefer ? "" : deferAction)
                 + "<textarea id='taskCommentInput' class='task-compose-input" + (formVerdict === "Не выбран" ? " hidden" : "") + "' rows='1' aria-label='Комментарий ОПП' placeholder='" + escapeHtml(INCOMING_FLOW_COMMENT_PROMPTS[formVerdict] || "") + "'>" + escapeHtml(savedReview.comment || "") + "</textarea>"
                 + inlineClose
                 + "<button id='completeTaskBtn' class='task-compose-send' type='button' disabled title='Завершить задачу' aria-label='Завершить задачу'>✓</button>"
-                + "</div>"
+                + "</div>" + lineEnd
                 + "<div id='taskDetailStatus' class='review-status'></div>"
                 + "<div id='taskWritebackConflictActions' class='task-writeback-conflict hidden'></div>"
                 + "</div>"
             : "<div class='task-form task-compose' id='taskComposeForm'>"
-                + "<div class='task-compose-bar is-centered' id='taskComposeBar'>"
+                + lineStart + "<div class='task-compose-bar is-centered' id='taskComposeBar'>"
                 + "<div class='task-compose-spacer'></div>"
-                + verdictPickerHtml + deferAction
+                + verdictPickerHtml + (inlineDefer ? "" : deferAction)
                 + "<div class='task-compose-spacer'></div>"
                 + "<div id='taskComposeInlineSlot' class='task-compose-inline-slot'>"
                 + "<div id='taskExtraFieldWrap' class='task-compose-inline-field hidden'><input id='taskExtraInput' type='text' value='" + escapeHtml(savedReview.extra_value || "") + "'></div>"
@@ -13722,7 +13780,7 @@
                 + "<div id='taskExclusionHoursWrap' class='task-compose-narrow-field hidden'><input id='taskExclusionHoursInput' type='number' inputmode='numeric' min='1' step='1' placeholder='Срок, ч' title='Срок исключения, часы' value='" + escapeHtml(savedReview.exclusion_hours || "") + "'></div>"
                 + inlineClose
                 + "<button id='completeTaskBtn' class='task-compose-send' type='button' disabled title='Завершить задачу' aria-label='Завершить задачу'>✓</button>"
-                + "</div>"
+                + "</div>" + lineEnd
                 + "<div class='task-compose-row-collapse' id='taskComposeBelowRow'><div class='task-compose-row-inner' id='taskComposeBelowInner'>"
                 + "<textarea id='taskCommentInput' class='task-compose-input' rows='1' aria-label='Комментарий' placeholder='Если есть что запомнить'>" + escapeHtml(savedReview.comment || "") + "</textarea>"
                 + "</div></div>"
@@ -13898,7 +13956,7 @@
         if (!popup || !trigger || popup.classList.contains("is-portaled")) return;
         state.taskVerdictPopupHome = { parent: popup.parentNode, next: popup.nextSibling };
         if (window.wmsOppEmbed?.inlineVerdict) {
-            $("taskComposeBar").after(popup);
+            (trigger.closest(".task-compose-line") || $("taskComposeBar")).before(popup);
             popup.classList.add("is-portaled", "is-inline");
             return;
         }
