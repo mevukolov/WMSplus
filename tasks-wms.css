@@ -109,20 +109,6 @@ html.wms-native-verdict-inline #taskDetailModal .task-detail-card {
     from { transform: translateX(max(0px, calc(50vw - 106px))); opacity: .35; }
     to { transform: translateX(0); opacity: 1; }
 }
-.wms-native-verdict-inline .task-verdict-popup.is-inline {
-    position: relative;
-    inset: auto;
-    grid-template-columns: minmax(0, 1fr);
-    min-width: min(240px, 100%);
-    max-width: min(300px, 100%);
-    width: max-content;
-    margin: 0 0 4px 4px;
-    animation: wmsInlineVerdictOptions .22s ease-out both;
-}
-@keyframes wmsInlineVerdictOptions {
-    from { opacity: 0; transform: translateY(-5px); }
-    to { opacity: 1; transform: translateY(0); }
-}
 @media (max-width: 540px) {
     .wms-native-verdict-inline #taskComposeBar { flex-wrap: wrap; }
     .wms-native-verdict-inline #taskComposeBar .task-verdict-trigger-label { white-space: normal; }
@@ -130,12 +116,11 @@ html.wms-native-verdict-inline #taskDetailModal .task-detail-card {
 }
 @media (prefers-reduced-motion: reduce) {
     .wms-native-verdict-inline #taskComposeBar .task-verdict-picker,
-    .wms-native-verdict-inline #taskComposeBar .task-compose-defer,
-    .wms-native-verdict-inline .task-verdict-popup.is-inline { animation: none; }
+    .wms-native-verdict-inline #taskComposeBar .task-compose-defer { animation: none; }
 }
 
 html.wms-taskbook-page body { display: block; padding: 0; margin: 0; }
-html.wms-taskbook-page body > :not(.wms-taskbook, .wms-opp-embed-notice) { display: none; }
+html.wms-taskbook-page body > :not(.wms-taskbook, .wms-opp-embed-notice, #actualizeTasksModal) { display: none; }
 .wms-taskbook {
     display: grid;
     grid-template-rows: auto auto auto minmax(0, 1fr);
@@ -220,3 +205,10 @@ button.wms-taskbook-row:hover { background: #f0ebff; }
 .wms-taskbook-modes button[data-mode="inactive"] { flex: 0 0 34px; }
 .wms-taskbook-modes button[aria-pressed="true"] { background: white; color: #4627b2; box-shadow: 0 1px 5px #24203820; }
 button.wms-taskbook-row[aria-current="true"] { background: #eae2ff; border-color: #7855e7; }
+
+
+.wms-native-verdict-picker[hidden] { display: none; }
+.wms-taskbook-list:has(> .violators-loading:only-child) { align-content: center; }
+html.wms-taskbook-page #actualizeTasksModal { padding: 0; }
+html.wms-taskbook-page #actualizeTasksModal .actualize-drawer { width: 100%; max-width: 100%; }
+.wms-native-verdict-inline #taskVerdictPopup { display: none; }

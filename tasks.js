@@ -11308,7 +11308,7 @@
         panel.className = "wms-taskbook";
         panel.setAttribute("aria-label", "Задачник");
         panel.innerHTML = "<header class='wms-taskbook-head'><button type='button' class='btn btn-square' data-back aria-label='Назад' hidden>←</button>"
-            + "<h1>Задачник</h1><button type='button' class='btn btn-square' data-refresh aria-label='Обновить список' title='Обновить список'>↻</button>"
+            + "<h1>Задачник</h1><button type='button' class='btn btn-square' data-refresh aria-label='Актуализация' title='Актуализация'>↻</button>"
             + "<button type='button' class='btn btn-square' data-close aria-label='Закрыть задачник'>×</button></header>"
             + "<nav class='wms-taskbook-modes' aria-label='Очереди задач'></nav><nav class='wms-taskbook-tabs' aria-label='Участки'></nav><div class='wms-taskbook-list' aria-live='polite'></div>";
         const back = panel.querySelector("[data-back]");
@@ -11323,6 +11323,8 @@
         }
 
         function openHistory(shk) {
+            activeShk = shk;
+            highlightCurrentShk();
             persist();
             send("wmsplus-open-native-item-history", { shk });
         }
@@ -11456,7 +11458,8 @@
         }
 
         async function load() {
-            refresh.disabled = true;
+            if (list.getAttribute("aria-busy") === "true") return;
+            list.setAttribute("aria-busy", "true");
             if (!queues) list.innerHTML = mobileCurveLoaderHtml("Загружаем задачи…", "wmsTaskbookLoader");
             try {
                 const db = supabaseDb();
@@ -11508,17 +11511,30 @@
                 } else list.textContent = "Не удалось загрузить задачи. Нажмите «Обновить список».";
                 console.warn("taskbook load failed:", error);
             } finally {
-                refresh.disabled = false;
+                list.removeAttribute("aria-busy");
             }
         }
 
         list.addEventListener("scroll", persist, { passive: true });
         back.addEventListener("click", () => { view = view.taskId ? { mode: view.mode, zone: view.zone, scroll: view.taskListScroll } : { mode: view.mode }; render(); });
-        refresh.addEventListener("click", load);
+        wireActualizeTasksDrawer();
+        const actualize = $("actualizeTasksModal");
+        refresh.addEventListener("click", () => { void openActualizeTasksModal(); });
+        let actualizeOpen = false;
+        new MutationObserver(() => {
+            const open = actualize.getAttribute("aria-hidden") === "false";
+            if (actualizeOpen && !open) {
+                refresh.focus({ preventScroll: true });
+                void load();
+            }
+            actualizeOpen = open;
+        }).observe(actualize, { attributes: true, attributeFilter: ["aria-hidden"] });
         const close = () => send("wmsplus-opp-drawer-closed");
         panel.querySelector("[data-close]").addEventListener("click", close);
         document.addEventListener("keydown", (event) => {
-            if (event.key === "Escape") close();
+            if (event.key !== "Escape") return;
+            if (actualize.getAttribute("aria-hidden") === "false") closeActualizeTasksModal();
+            else close();
         });
         for (const [mode, label] of modes) {
             const button = document.createElement("button");
@@ -11555,22 +11571,36 @@
         tray.className = "wms-native-verdict-picker";
         const status = document.createElement("p");
         status.setAttribute("role", "status");
-        status.textContent = "Проверяем активные задачи по ШК " + shk + "…";
         const cancel = document.createElement("button");
         cancel.type = "button";
         cancel.className = "btn btn-outline";
         cancel.textContent = "Закрыть";
         cancel.addEventListener("click", () => tray.remove());
         tray.append(status, cancel);
+        tray.hidden = true;
         document.body.append(tray);
-        window.parent.postMessage({ type: "wmsplus-native-verdict-ready" }, "https://wms.wbwh.tech");
+        const ready = () => window.parent.postMessage({ type: "wmsplus-native-verdict-ready" }, "https://wms.wbwh.tech");
+        const reveal = (message) => {
+            status.textContent = message;
+            tray.hidden = false;
+            ready();
+        };
+        window.addEventListener("message", (event) => {
+            if (event.origin !== "https://wms.wbwh.tech" || event.source !== window.parent) return;
+            if (event.data?.type === "wmsplus-verdict-menu-dismiss") closeTaskVerdictPicker();
+            if (event.data?.type === "wmsplus-verdict-menu-select") {
+                const options = $("taskVerdictPopup")?.querySelectorAll(".task-verdict-option");
+                const option = Number.isInteger(event.data.index) && options?.[event.data.index];
+                if (option && $("taskVerdictPicker")?.classList.contains("is-open")) option.click();
+            }
+        });
 
         const db = supabaseDb();
         try {
             const { data: targets, error } = await db.rpc("wms_native_item_verdict_targets", { p_shk: shk });
             if (error) throw error;
             if (!tray.isConnected) return;
-            if (!targets?.length) { status.textContent = "По этому ШК нет активной задачи для вердикта."; return; }
+            if (!targets?.length) { reveal("По этому ШК нет активной задачи для вердикта."); return; }
             async function open(target) {
                 if (target.kind === "ko") {
                     await openKoDetail(target.task_id);
@@ -11591,8 +11621,8 @@
                 if (!$("taskDetailModal").classList.contains("active")) throw new Error("Не удалось открыть карточку задачи.");
                 tray.remove();
             }
-            if (targets.length === 1) { await open(targets[0]); return; }
-            status.textContent = "Выберите задачу по ШК " + shk;
+            if (targets.length === 1) { await open(targets[0]); ready(); return; }
+            reveal("Выберите задачу по ШК " + shk);
             const select = document.createElement("select");
             select.className = "input";
             select.setAttribute("aria-label", "Задача");
@@ -11615,7 +11645,7 @@
             tray.insertBefore(select, cancel);
             tray.insertBefore(choose, cancel);
         } catch (error) {
-            status.textContent = error.message || "Не удалось загрузить задачу.";
+            reveal(error.message || "Не удалось загрузить задачу.");
         }
     }
 
@@ -13954,12 +13984,17 @@
         const popup = $("taskVerdictPopup");
         const trigger = $("taskVerdictTrigger");
         if (!popup || !trigger || popup.classList.contains("is-portaled")) return;
-        state.taskVerdictPopupHome = { parent: popup.parentNode, next: popup.nextSibling };
         if (window.wmsOppEmbed?.inlineVerdict) {
-            (trigger.closest(".task-compose-line") || $("taskComposeBar")).before(popup);
-            popup.classList.add("is-portaled", "is-inline");
+            const { left, top } = trigger.getBoundingClientRect();
+            const options = [...popup.querySelectorAll(".task-verdict-option")];
+            window.parent.postMessage({
+                type: "wmsplus-verdict-menu-open", left, top,
+                labels: options.map((option) => option.textContent),
+                selected: options.findIndex((option) => option.classList.contains("is-selected")),
+            }, "https://wms.wbwh.tech");
             return;
         }
+        state.taskVerdictPopupHome = { parent: popup.parentNode, next: popup.nextSibling };
         document.body.appendChild(popup);
         popup.classList.add("is-portaled");
         popup.style.zIndex = TASK_VERDICT_POPUP_Z_INDEX;
@@ -13989,7 +14024,7 @@
         const popup = $("taskVerdictPopup");
         if (picker) picker.classList.add("is-open");
         portalTaskVerdictPopup();
-        if (popup) popup.classList.add("is-open");
+        if (popup && !window.wmsOppEmbed?.inlineVerdict) popup.classList.add("is-open");
         const body = document.querySelector(".task-detail-body");
         if (body) body.addEventListener("scroll", closeTaskVerdictPickerOnScroll, { passive: true, once: true });
     }
@@ -13997,6 +14032,9 @@
     function closeTaskVerdictPicker() {
         const picker = $("taskVerdictPicker");
         const popup = $("taskVerdictPopup");
+        if (picker?.classList.contains("is-open") && window.wmsOppEmbed?.inlineVerdict) {
+            window.parent.postMessage({ type: "wmsplus-verdict-menu-close" }, "https://wms.wbwh.tech");
+        }
         if (picker) picker.classList.remove("is-open");
         if (popup) popup.classList.remove("is-open");
         unportalTaskVerdictPopup();

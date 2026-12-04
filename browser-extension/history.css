@@ -103,3 +103,32 @@ app-goods-history:has(> .wmsplus-history-verdict:not([hidden])) { grid-template-
 .wmsplus-history-incident dt { font-weight: 600; }
 .wmsplus-history-incident dd { margin: 0; overflow-wrap: anywhere; }
 .wmsplus-history-attachments { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+
+.wmsplus-verdict-menu {
+    position: fixed;
+    z-index: 2147483645;
+    width: min(280px, calc(100vw - 16px));
+    box-sizing: border-box;
+    overflow: auto;
+    padding: 5px;
+    border-radius: 12px;
+    border: 1px solid #ded5f2;
+    background: white;
+    box-shadow: 0 8px 26px #25194530;
+}
+.wmsplus-verdict-menu button {
+    display: block;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #242038;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.wmsplus-verdict-menu button:is(:hover, :focus-visible, [aria-current="true"]) {
+    background: #eee8ff;
+    color: #4a2bb5;
+}

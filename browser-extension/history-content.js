@@ -104,9 +104,52 @@
     verdictButton.addEventListener("click", openVerdictEditor);
     verdictBar.append(verdictButton);
 
+    let verdictMenu;
+    function closeVerdictMenu(notify = false) {
+        if (!verdictMenu) return;
+        verdictMenu.remove();
+        verdictMenu = null;
+        if (notify) verdictEditor?.frame.contentWindow?.postMessage({ type: "wmsplus-verdict-menu-dismiss" }, searchOrigin);
+    }
+
+    function showVerdictMenu({ labels, selected, left, top }) {
+        if (!Array.isArray(labels) || !labels.length || !Number.isFinite(left) || !Number.isFinite(top)) return;
+        closeVerdictMenu();
+        const frame = verdictEditor.frame.getBoundingClientRect();
+        const menu = document.createElement("div");
+        menu.className = "wmsplus-verdict-menu";
+        menu.style.left = Math.max(8, Math.min(innerWidth - 288, frame.left + left)) + "px";
+        menu.style.bottom = Math.max(8, innerHeight - frame.top - top + 8) + "px";
+        menu.style.maxHeight = Math.max(80, frame.top + top - 16) + "px";
+        labels.slice(0, 40).forEach((label, index) => {
+            if (typeof label !== "string") return;
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = label.slice(0, 160);
+            if (index === selected) button.setAttribute("aria-current", "true");
+            button.addEventListener("click", () => {
+                verdictEditor?.frame.contentWindow?.postMessage({ type: "wmsplus-verdict-menu-select", index }, searchOrigin);
+                closeVerdictMenu();
+            });
+            menu.append(button);
+        });
+        document.body.append(menu);
+        verdictMenu = menu;
+        (menu.querySelector('[aria-current="true"]') || menu.firstElementChild)?.focus({ preventScroll: true });
+    }
+
+    document.addEventListener("pointerdown", (event) => {
+        if (verdictMenu && !verdictMenu.contains(event.target)) closeVerdictMenu(true);
+    });
+    document.addEventListener("keydown", (event) => {
+        if (verdictMenu && event.key === "Escape") closeVerdictMenu(true);
+    });
+    window.addEventListener("resize", () => closeVerdictMenu(true));
+
     function closeVerdictEditor() {
         if (!verdictEditor) return;
         clearTimeout(verdictEditor.timeout);
+        closeVerdictMenu();
         verdictEditor.frame.remove();
         verdictEditor = null;
         verdictBar.hidden = !canAddVerdict;
@@ -125,7 +168,7 @@
         frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
         frame.allow = "clipboard-write";
         frame.hidden = true;
-        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=13&inlineVerdict=1&verdictShk=" + active.shk;
+        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=14&inlineVerdict=1&verdictShk=" + active.shk;
         verdictEditor = { frame, shk: active.shk, timeout: setTimeout(closeVerdictEditor, 20000) };
         verdictButton.disabled = true;
         verdictBar.setAttribute("aria-busy", "true");
@@ -683,6 +726,10 @@
                 verdictButton.hidden = true;
                 verdictEditor.frame.hidden = false;
                 verdictEditor.frame.focus();
+            } else if (event.data?.type === "wmsplus-verdict-menu-open") {
+                showVerdictMenu(event.data);
+            } else if (event.data?.type === "wmsplus-verdict-menu-close") {
+                closeVerdictMenu();
             } else if (event.data?.type === "wmsplus-native-verdict-resize") {
                 const height = event.data.height;
                 if (Number.isFinite(height) && height > 0) {
