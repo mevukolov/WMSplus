@@ -1,5 +1,5 @@
 (() => {
-    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=10", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
+    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=11", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
     const workspaceOrigin = new URL(tasksPage.url).origin;
     const rolesPage = {
         url: workspaceOrigin + "/WMSplus/access-manager-wms.html?v=3",
@@ -32,7 +32,7 @@
     let headerMount;
     let pendingProfileId;
     const auth = globalThis.wmsPlusShowSearchOverlay(
-        workspaceOrigin + "/WMSplus/search_login.html?workspace=profile&roles=2#wmsPage=corporate-profile",
+        workspaceOrigin + "/WMSplus/search_login.html?workspace=profile&roles=3#wmsPage=corporate-profile",
         () => {
             sendAuth("wmsplus-profile-connect");
             if (pendingProfileId) sendAuth("wmsplus-profile-fill", { id: pendingProfileId });
@@ -64,7 +64,6 @@
         headerMenu.setReady(allowed);
         headerMenu.setDrawerAccess((action) => access.has(drawerAccess[action]));
         if (activeDrawer && !access.has(drawerAccess[activeDrawer.action])) closeDrawer();
-        if (canUseTasks && !activeDrawer && sessionStorage.getItem(taskbookKey) === "1") openDrawer("taskbook");
         if (allowed && !canUseTasks) sessionStorage.removeItem(taskbookKey);
         if (activeWorkspace && !access.has(activeWorkspace.page.permission)) closeWorkspace();
         if (!canSearch) document.getElementById("wmsplus-extension-search")?.remove();
@@ -208,7 +207,9 @@
         const nativeTitle = activeWorkspace && topbar?.querySelector(":scope > .container.middle:not(.wmsplus-header-title)");
         const nativeExit = signedIn && getNativeExit();
         const mount = headerMount;
+        const docked = activeDrawer?.action === "taskbook" && !activeDrawer.frame.hidden;
         if (mount?.nativeTitle === nativeTitle && mount?.nativeExit === nativeExit
+            && mount.docked === docked
             && (!nativeTitle || mount.title.isConnected) && (!nativeExit || headerMenu.element.isConnected)) return;
         restoreWorkspaceHeader();
         if (!nativeTitle && !nativeExit) return;
@@ -222,10 +223,12 @@
             nativeTitle.setAttribute(replacedHeader, "");
         }
         if (nativeExit) {
-            nativeExit.after(headerMenu.element);
+            headerMenu.element.classList.toggle("wmsplus-header-docked", docked);
+            if (docked) document.body.append(headerMenu.element);
+            else nativeExit.after(headerMenu.element);
             nativeExit.setAttribute(replacedHeader, "");
         }
-        headerMount = { nativeTitle, nativeExit, title };
+        headerMount = { nativeTitle, nativeExit, title, docked };
     }
 
     function closeWorkspace() {
@@ -253,6 +256,7 @@
         if (activeDrawer.action === "taskbook") sessionStorage.removeItem(taskbookKey);
         activeDrawer.frame.remove();
         activeDrawer = null;
+        syncWorkspaceHeader();
     }
 
     function finishTaskbookNavigation() {
@@ -519,6 +523,7 @@
         }
         if (activeDrawer && activeDrawer.action !== "taskbook" && activeDrawer.address !== location.href) closeDrawer();
         if (activeWorkspace && (!activeWorkspace.panel.isConnected || activeWorkspace.address !== location.href)) closeWorkspace();
+        if (canUseTasks && getNativeExit() && !activeDrawer && sessionStorage.getItem(taskbookKey) === "1") openDrawer("taskbook");
         placeProfileLogin();
         reconcileMenu();
         syncWorkspaceHeader();
@@ -554,7 +559,7 @@
         if (event.origin !== workspaceOrigin) return;
         if (event.source === auth.frame.contentWindow) {
             if (event.data?.type === "wmsplus-profile-session" && !signingOut) {
-                const allowed = event.data.signedIn === true && Boolean(getNativeExit());
+                const allowed = event.data.signedIn === true;
                 if (allowed) auth.hide();
                 setAccess(allowed, Array.isArray(event.data.extensionAccess) ? event.data.extensionAccess : []);
             }
@@ -569,6 +574,7 @@
             else if (event.data?.type === "wmsplus-opp-menu-state") {
                 clearTimeout(activeDrawer.timeout);
                 activeDrawer.frame.hidden = false;
+                syncWorkspaceHeader();
                 activeDrawer.frame.focus();
             }
             return;
@@ -591,6 +597,7 @@
         }
         if (event.data?.type === "wmsplus-opp-menu-dismiss") headerMenu.close();
     });
+    window.addEventListener("focus", () => { if (!signingOut) sendAuth("wmsplus-profile-connect"); });
     window.addEventListener("popstate", scheduleReconcile);
     window.addEventListener("hashchange", scheduleReconcile);
     new MutationObserver(scheduleReconcile).observe(document.body, { childList: true, characterData: true, subtree: true });

@@ -46,3 +46,8 @@ mat-sidenav-content[data-wmsplus-workspace-active] > :not(.wmsplus-opp-workspace
         margin-inline-end: 414px !important;
     }
 }
+
+body:has(.mat-drawer-backdrop.mat-drawer-shown) .wmsplus-taskbook {
+    filter: brightness(.65);
+    pointer-events: none;
+}

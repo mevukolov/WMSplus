@@ -52,6 +52,7 @@
     let request;
     let specialOverlay;
     let commentTable;
+    const renamedHeaders = new Map();
     let enabled = true;
     let events = [];
     let previousRows = [];
@@ -191,6 +192,8 @@
     }
 
     function removeCommentColumn() {
+        renamedHeaders.forEach((label, cell) => { if (cell.isConnected) cell.textContent = label; });
+        renamedHeaders.clear();
         commentCells.forEach((cell) => cell.remove());
         commentCells.clear();
         expandedCells.forEach((colSpan, cell) => { cell.colSpan = colSpan; });
@@ -214,7 +217,8 @@
             heading.classList.remove("mat-column-state_descr", "cdk-column-state_descr");
             heading.classList.add("wmsplus-comment");
             heading.setAttribute("scope", "col");
-            heading.textContent = "Комментарий";
+            heading.textContent = "+";
+            heading.setAttribute("aria-label", "Комментарий");
             description.after(heading);
             commentCells.add(heading);
         }
@@ -284,7 +288,7 @@
         const shapes = {
             plus: "M12 5v14M5 12h14",
             comment: "M4 5h16v11H9l-5 4zm4 4h8m-8 3h6",
-            envelope: "M3 5h18v14H3zM3 6l9 7 9-7",
+            arrowUp: "M12 19V5m-6 6 6-6 6 6",
         };
         path.setAttribute("d", shapes[kind]);
         icon.append(path);
@@ -313,7 +317,7 @@
 
     function putComment(cell, text, row, sentRequest, requestDetail) {
         const caption = sentRequest ? "Запрос" : "Комментарий";
-        const icon = sentRequest ? "envelope" : "comment";
+        const icon = sentRequest ? "arrowUp" : "comment";
         if (sentRequest) {
             const href = requestUrl(requestDetail, text);
             if (href) {
@@ -383,7 +387,7 @@
         const actorIdIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-state_employee_id"));
         const actorNameIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-state_employee_name"));
         const blockIndex = headers.findIndex((cell) => cell.classList.contains("mat-column-wh_id"));
-        const existingCommentIndex = headers.findIndex((cell) => cell.textContent.trim() === "Комментарий");
+        const existingCommentIndex = headers.findIndex((cell) => renamedHeaders.get(cell) === "Комментарий" || cell.textContent.trim() === "Комментарий");
         if ([dateIndex, statusIndex, descriptionIndex].includes(-1)) return false;
         const nativeRows = [...body.rows].filter((row) => !inserted.has(row) && row !== openComment?.row)
             .map((row) => ({
@@ -391,6 +395,13 @@
             }));
         const addComment = existingCommentIndex === -1;
         if (addComment) addCommentColumn(table, headers, nativeRows, descriptionIndex);
+        for (const [index, label] of [[actorIdIndex, "ID"], [existingCommentIndex, "+"]]) {
+            const heading = headers[index];
+            if (heading && heading.textContent.trim() !== label) {
+                if (!renamedHeaders.has(heading)) renamedHeaders.set(heading, heading.textContent.trim());
+                heading.textContent = label;
+            }
+        }
         const firstNativeRow = nativeRows.find(({ date }) => Number.isFinite(corporateTime(date)))?.row;
         const rowHeight = firstNativeRow?.getBoundingClientRect().height || 0;
         if (previousRowHeight === rowHeight && previousRows.length === nativeRows.length

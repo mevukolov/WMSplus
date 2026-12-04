@@ -11292,10 +11292,11 @@
         const corporateOrigin = "https://wms.wbwh.tech";
         const send = (type, fields = {}) => window.parent.postMessage({ type, ...fields }, corporateOrigin);
         const storageKey = "wmsplus-taskbook-view:" + user.id;
-        const snapshotKey = "wmsplus-taskbook-snapshot:" + user.id;
+        const snapshotKey = "wmsplus-taskbook-snapshot-v2:" + user.id;
         let view = {};
         try { view = JSON.parse(sessionStorage.getItem(storageKey) || "{}") || {}; } catch {}
         let groups;
+        const tareDetails = new Map();
         let koUnavailable = false;
         const panel = document.createElement("section");
         panel.className = "wms-taskbook";
@@ -11319,14 +11320,17 @@
             send("wmsplus-open-native-item-history", { shk });
         }
 
-        function addRow(label, note, onClick) {
+        function addRow(label, note, onClick, price) {
             const row = document.createElement(onClick ? "button" : "div");
             row.className = "wms-taskbook-row";
             const title = document.createElement("strong");
             title.textContent = label;
             const caption = document.createElement("small");
             caption.textContent = note;
-            row.append(title, caption);
+            const copy = document.createElement("span");
+            copy.append(title, caption);
+            row.append(copy);
+            if (price !== undefined) row.append(priceBadge(price));
             if (onClick) {
                 row.type = "button";
                 row.addEventListener("click", onClick);
@@ -11334,16 +11338,59 @@
             list.append(row);
         }
 
+        function priceBadge(price) {
+            const badge = document.createElement("span");
+            badge.className = "wms-taskbook-price";
+            badge.style.cssText = priceStyle(price);
+            badge.textContent = price == null ? "—" : formatMoney(price);
+            return badge;
+        }
+
+        function renderTare(task) {
+            const heading = document.createElement("div");
+            heading.className = "wms-taskbook-tare-heading";
+            const url = new URL("/acceptance/card-tara/history", corporateOrigin);
+            url.search = new URLSearchParams({ office_id: WH_ID, tare_type: "CON", tare_id: task.tareId });
+            const title = document.createElement(/^\d+$/.test(task.tareId) ? "a" : "strong");
+            title.textContent = task.tareId ? "Тара " + task.tareId : task.title;
+            if (title instanceof HTMLAnchorElement) {
+                title.href = url.href;
+                title.target = "_blank";
+                title.rel = "noopener noreferrer";
+                title.className = "btn btn-outline";
+            }
+            heading.append(title, priceBadge(task.price));
+            list.append(heading);
+            const details = tareDetails.get(task.id);
+            task.shks.forEach((shk) => {
+                const item = details?.get(shk);
+                addRow("ШК " + shk, "Последний статус: " + (item?.status || "—"), () => openHistory(shk), item?.price ?? null);
+            });
+            if (tareDetails.has(task.id)) return;
+            tareDetails.set(task.id, null);
+            const db = supabaseDb();
+            void Promise.all([
+                db.from(WMS_TASKS_TABLE).select("source_payload,source_shk_ids").eq("id", task.id).maybeSingle(),
+                hydrateSupersetCache(task.shks),
+            ]).then(([result]) => {
+                const originals = new Map(taskItems(result.data).map((item) => [item.shk, item]));
+                tareDetails.set(task.id, new Map(task.shks.map((shk) => {
+                    const latest = state.supersetCache.get(shk);
+                    const item = originals.get(shk);
+                    return [shk, { status: latest?.last_status || item?.status, price: latest?.price ?? item?.price }];
+                })));
+                if (view.taskId === task.id) render();
+            }).catch(() => tareDetails.delete(task.id));
+        }
+
         function render() {
             if (!groups) return;
-            if (!groups.has(view.zone)) {
-                view = { zone: [...groups.keys()].find((zone) => groups.get(zone).length) || groups.keys().next().value };
-            }
+            if (view.zone && !groups.has(view.zone)) view = {};
             const rows = groups.get(view.zone) || [];
             const task = rows.find((row) => row.id === view.taskId);
             if (!task) delete view.taskId;
-            back.hidden = !task;
-            tabs.hidden = Boolean(task);
+            back.hidden = !view.zone;
+            tabs.hidden = !view.zone || Boolean(task);
             tabs.replaceChildren(...[...groups].map(([zone, items]) => {
                 const tab = document.createElement("button");
                 tab.type = "button";
@@ -11353,11 +11400,15 @@
                 return tab;
             }));
             list.replaceChildren();
-            if (task) {
-                const heading = document.createElement("h2");
-                heading.textContent = task.title;
-                list.append(heading);
-                task.shks.forEach((shk) => addRow("ШК " + shk, "Открыть историю →", () => openHistory(shk)));
+            list.classList.remove("wms-taskbook-home");
+            if (!view.zone) {
+                list.classList.add("wms-taskbook-home");
+                for (const [zone, items] of groups) {
+                    const amount = items.reduce((sum, item) => sum + (item.price || 0), 0);
+                    addRow(zone, "Задач: " + items.length, () => { view = { zone }; render(); }, amount);
+                }
+            } else if (task) {
+                renderTare(task);
             } else if (koUnavailable && view.zone === KO_SECTION) {
                 list.textContent = "Не удалось загрузить заявки КО. Нажмите «Обновить список».";
             } else if (!rows.length) {
@@ -11368,7 +11419,7 @@
                         : row.shks.length ? () => openHistory(row.shks[0]) : null;
                     const note = row.tare ? row.shks.length + " ШК · Открыть список →"
                         : row.shks[0] ? "ШК " + row.shks[0] + " · Открыть историю →" : "ШК пока отсутствует";
-                    addRow(row.title, note, open);
+                    addRow(row.title, note, open, row.price);
                 });
             }
             tabs.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -11378,7 +11429,7 @@
 
         async function load() {
             refresh.disabled = true;
-            if (!groups) list.textContent = "Загружаем задачи…";
+            if (!groups) list.innerHTML = mobileCurveLoaderHtml("Загружаем задачи…", "wmsTaskbookLoader");
             try {
                 const db = supabaseDb();
                 const [rows, ko] = await Promise.all([
@@ -11396,11 +11447,11 @@
                     const shks = barcodeList(row.source_shk_ids || []);
                     const tare = shks.length > 1 || (shks.length > 0 && isTareTask(row));
                     if (!groups.has(zone)) groups.set(zone, []);
-                    groups.get(zone).push({ id: row.id, title: displayTaskTitle(row), shks, tare });
+                    groups.get(zone).push({ id: row.id, title: displayTaskTitle(row), shks, tare, tareId: normalizeIdentifier(row.source_tare_id), price: reviewPrice(row) });
                 }
                 for (const row of ko.data || []) {
                     if (["Завершено", "Отложено"].includes(koTaskStatus(row))) continue;
-                    groups.get(KO_SECTION).push({ id: row.id, title: koRequestListRow(row).title, shks: barcodeList([row.shk]) });
+                    groups.get(KO_SECTION).push({ id: row.id, title: koRequestListRow(row).title, shks: barcodeList([row.shk]), price: row.writeoff_amount == null ? null : Number(row.writeoff_amount) });
                 }
                 try { sessionStorage.setItem(snapshotKey, JSON.stringify({ at: Date.now(), groups: [...groups], koUnavailable })); } catch {}
                 render();
@@ -11418,7 +11469,7 @@
         }
 
         list.addEventListener("scroll", persist, { passive: true });
-        back.addEventListener("click", () => { view = { zone: view.zone, scroll: view.taskListScroll }; render(); });
+        back.addEventListener("click", () => { view = view.taskId ? { zone: view.zone, scroll: view.taskListScroll } : {}; render(); });
         refresh.addEventListener("click", load);
         const close = () => send("wmsplus-opp-drawer-closed");
         panel.querySelector("[data-close]").addEventListener("click", close);

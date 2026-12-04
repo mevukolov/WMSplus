@@ -187,3 +187,9 @@ button.wms-taskbook-row:hover { background: #f0ebff; }
 .wms-taskbook-row small { color: #5d5671; }
 @keyframes wms-taskbook-in { from { opacity: 0; transform: translateX(10px); } }
 @media (prefers-reduced-motion: reduce) { .wms-taskbook { animation: none; } }
+
+.wms-taskbook-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.wms-taskbook-row > span:first-child { display: grid; gap: 4px; }
+.wms-taskbook-price { border-radius: 999px; padding: 5px 8px; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.wms-taskbook-home .wms-taskbook-row { min-height: 65px; padding: 12px; }
+.wms-taskbook-tare-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

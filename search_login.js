@@ -26,7 +26,7 @@
         : params.get("extensionHistory") === "1" ? "?extensionHistory=1" : "";
     const verdictShk = params.get("verdictShk") || "";
     const verdictQuery = /^[0-9]{6,32}$/.test(verdictShk) ? "&verdictShk=" + verdictShk + (params.get("inlineVerdict") === "1" ? "&inlineVerdict=1" : "") : "";
-    const searchPage = oppWorkspace ? "tasks-wms.html?headerMenu=10" + drawerQuery + verdictQuery : embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + mode + (/^[0-9]{6,32}$/.test(linkedShk)
+    const searchPage = oppWorkspace ? "tasks-wms.html?headerMenu=11" + drawerQuery + verdictQuery : embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + mode + (/^[0-9]{6,32}$/.test(linkedShk)
         ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "")
             + (["two", "empty"].includes(special) ? "&wmsSpecial=" + special : "") : "");
 
@@ -52,12 +52,15 @@
         async function reportSession() {
             const check = ++sessionCheck;
             const result = (fields) => { if (check === sessionCheck) report("wmsplus-profile-session", fields); };
-            const { data: session } = await supabaseClient.auth.getSession();
+            const { data: session, error: sessionError } = await supabaseClient.auth.getSession();
+            if (sessionError) throw sessionError;
             if (!session?.session) { result(); return; }
             const { data: identity, error } = await supabaseClient.auth.getUser();
-            if (error || !identity?.user) { result(); return; }
-            const { data } = await supabaseClient.from("users").select("id,accesses")
+            if (error?.status === 401 || error?.status === 403 || (!error && !identity?.user)) { result(); return; }
+            if (error) throw error;
+            const { data, error: profileError } = await supabaseClient.from("users").select("id,accesses")
                 .eq("auth_uid", identity.user.id).maybeSingle();
+            if (profileError) throw profileError;
             const roles = Array.isArray(data?.accesses) ? data.accesses : String(data?.accesses || "").split(",").map((role) => role.trim());
             result({
                 signedIn: Boolean(data),
@@ -83,9 +86,13 @@
         if (corporateProfile) {
             document.querySelector(".search-login-title").textContent = "Авторизация WMS+";
             let connected = false;
-            function refresh() {
+            let retryTimer;
+            function refresh(attempt = 0) {
+                clearTimeout(retryTimer);
                 if (!connected) return;
-                void reportSession().catch(() => report("wmsplus-profile-session"));
+                void reportSession().catch(() => {
+                    if (connected && attempt < 3) retryTimer = setTimeout(() => refresh(attempt + 1), 800 * (attempt + 1));
+                });
             }
             window.addEventListener("message", async (event) => {
                 if (event.origin !== corporateOrigin || event.source !== window.parent) return;
@@ -98,6 +105,8 @@
                     passInput.focus();
                 }
                 if (message?.type === "wmsplus-profile-logout") {
+                    connected = false;
+                    clearTimeout(retryTimer);
                     sessionCheck++;
                     try {
                         const { error } = await supabaseClient.auth.signOut({ scope: "local" });
@@ -110,7 +119,7 @@
                     }
                 }
             });
-            supabaseClient.auth.onAuthStateChange(() => setTimeout(refresh, 0));
+            supabaseClient.auth.onAuthStateChange(() => setTimeout(() => refresh(), 0));
         }
 
         async function doLogin() {
