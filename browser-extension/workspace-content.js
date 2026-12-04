@@ -1,5 +1,5 @@
 (() => {
-    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=9", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
+    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=10", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
     const workspaceOrigin = new URL(tasksPage.url).origin;
     const rolesPage = {
         url: workspaceOrigin + "/WMSplus/access-manager-wms.html?v=3",
@@ -15,6 +15,7 @@
     let activeWorkspace;
     let activeDrawer;
     const taskbookKey = "wmsplus-taskbook-open";
+    let taskbookNavigation;
     const customGroups = new Map();
     const groupTemplates = new Map();
     let searchAccordion;
@@ -254,6 +255,34 @@
         activeDrawer = null;
     }
 
+    function finishTaskbookNavigation() {
+        if (!taskbookNavigation) return;
+        clearTimeout(taskbookNavigation.timeout);
+        taskbookNavigation = null;
+        delete document.documentElement.dataset.wmsplusPendingShk;
+    }
+
+    function navigateFromTaskbook(shk) {
+        if (typeof shk !== "string" || !/^[0-9]{6,32}$/.test(shk)) return;
+        const path = "/goods/status/history?id=" + shk;
+        if (location.pathname + location.search === path) return;
+        finishTaskbookNavigation();
+        try {
+            // Angular's normal location listener applies the route and its guards.
+            history.pushState(null, "", path);
+        } catch {
+            location.assign(path);
+            return;
+        }
+        document.documentElement.dataset.wmsplusPendingShk = shk;
+        const timeout = setTimeout(() => {
+            if (location.pathname + location.search === path) location.reload();
+            finishTaskbookNavigation();
+        }, 4000);
+        taskbookNavigation = { path, shk, timeout };
+        window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+    }
+
     function openDrawer(action) {
         if (action === "taskbook" && activeDrawer?.action === action) {
             activeDrawer.frame.focus();
@@ -482,6 +511,12 @@
 
     function reconcile() {
         pendingFrame = 0;
+        if (taskbookNavigation) {
+            const { path, shk } = taskbookNavigation;
+            const title = document.querySelectorAll("app-goods-history app-goods-title > span");
+            if (location.pathname + location.search !== path
+                || [...title].some((el) => el.textContent.trim() === "Идентификатор товара " + shk)) finishTaskbookNavigation();
+        }
         if (activeDrawer && activeDrawer.action !== "taskbook" && activeDrawer.address !== location.href) closeDrawer();
         if (activeWorkspace && (!activeWorkspace.panel.isConnected || activeWorkspace.address !== location.href)) closeWorkspace();
         placeProfileLogin();
@@ -529,11 +564,7 @@
         if (activeDrawer && event.source === activeDrawer.frame.contentWindow) {
             if (event.data?.type === "wmsplus-opp-drawer-closed") closeDrawer();
             else if (activeDrawer.action === "taskbook" && canUseTasks && event.data?.type === "wmsplus-open-native-item-history") {
-                const shk = event.data.shk;
-                if (typeof shk === "string" && /^[0-9]{6,32}$/.test(shk)) {
-                    const path = "/goods/status/history?id=" + shk;
-                    if (location.pathname + location.search !== path) location.assign(path);
-                }
+                navigateFromTaskbook(event.data.shk);
             }
             else if (event.data?.type === "wmsplus-opp-menu-state") {
                 clearTimeout(activeDrawer.timeout);

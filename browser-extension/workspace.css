@@ -40,3 +40,9 @@ mat-sidenav-content[data-wmsplus-workspace-active] > :not(.wmsplus-opp-workspace
     height: calc(100dvh - 56px);
     border-radius: 18px;
 }
+
+@media (min-width: 1100px) {
+    body:has(> iframe.wmsplus-taskbook:not([hidden])) mat-sidenav-content {
+        margin-inline-end: 414px !important;
+    }
+}

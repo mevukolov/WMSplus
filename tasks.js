@@ -11292,6 +11292,7 @@
         const corporateOrigin = "https://wms.wbwh.tech";
         const send = (type, fields = {}) => window.parent.postMessage({ type, ...fields }, corporateOrigin);
         const storageKey = "wmsplus-taskbook-view:" + user.id;
+        const snapshotKey = "wmsplus-taskbook-snapshot:" + user.id;
         let view = {};
         try { view = JSON.parse(sessionStorage.getItem(storageKey) || "{}") || {}; } catch {}
         let groups;
@@ -11401,9 +11402,15 @@
                     if (["Завершено", "Отложено"].includes(koTaskStatus(row))) continue;
                     groups.get(KO_SECTION).push({ id: row.id, title: koRequestListRow(row).title, shks: barcodeList([row.shk]) });
                 }
+                try { sessionStorage.setItem(snapshotKey, JSON.stringify({ at: Date.now(), groups: [...groups], koUnavailable })); } catch {}
                 render();
             } catch (error) {
-                list.textContent = "Не удалось загрузить задачи. Нажмите «Обновить список».";
+                if (groups) {
+                    render();
+                    const warning = document.createElement("p");
+                    warning.textContent = "Не удалось обновить задачи. Показан предыдущий список.";
+                    list.prepend(warning);
+                } else list.textContent = "Не удалось загрузить задачи. Нажмите «Обновить список».";
                 console.warn("taskbook load failed:", error);
             } finally {
                 refresh.disabled = false;
@@ -11419,6 +11426,14 @@
             if (event.key === "Escape") close();
         });
         document.body.append(panel);
+        try {
+            const snapshot = JSON.parse(sessionStorage.getItem(snapshotKey) || "null");
+            if (snapshot && Date.now() - snapshot.at < 120000 && Array.isArray(snapshot.groups)) {
+                groups = new Map(snapshot.groups);
+                koUnavailable = Boolean(snapshot.koUnavailable);
+                render();
+            }
+        } catch { groups = null; }
         send("wmsplus-opp-menu-state");
         void load();
     }

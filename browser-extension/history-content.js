@@ -164,6 +164,8 @@
         const identifier = [...title.querySelectorAll(":scope > span")]
             .map((item) => item.textContent.trim().match(/^Идентификатор товара\s+(\d{6,32})$/))
             .find(Boolean);
+        const pending = document.documentElement.dataset.wmsplusPendingShk;
+        if (pending && new URLSearchParams(location.search).get("id") === pending && identifier?.[1] !== pending) return null;
         const body = view.querySelector("table tbody");
         return identifier ? {
             title, shk: identifier[1], body, view,
