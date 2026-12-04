@@ -288,6 +288,7 @@
         const shapes = {
             plus: "M12 5v14M5 12h14",
             comment: "M4 5h16v11H9l-5 4zm4 4h8m-8 3h6",
+            incident: "M12 5v9m0 4h.01",
             arrowUp: "M12 19V5m-6 6 6-6 6 6",
         };
         path.setAttribute("d", shapes[kind]);
@@ -315,9 +316,9 @@
         return "";
     }
 
-    function putComment(cell, text, row, sentRequest, requestDetail) {
-        const caption = sentRequest ? "Запрос" : "Комментарий";
-        const icon = sentRequest ? "arrowUp" : "comment";
+    function putComment(cell, text, row, sentRequest, requestDetail, incident) {
+        const caption = incident?.incidentType || (sentRequest ? "Запрос" : "Комментарий");
+        const icon = incident ? "incident" : sentRequest ? "arrowUp" : "comment";
         if (sentRequest) {
             const href = requestUrl(requestDetail, text);
             if (href) {
@@ -333,7 +334,7 @@
             }
             text = [...new Set([requestDetail, text].filter(Boolean))].join("\n") || "Детали запроса отсутствуют.";
         }
-        if (!text) return;
+        if (!text && !incident) return;
         const button = document.createElement("button");
         button.type = "button";
         button.className = "wmsplus-history-comment-button";
@@ -364,7 +365,40 @@
             const value = table.createTBody().insertRow().insertCell();
             value.className = "mat-mdc-cell";
             copyTableScope(cell, value);
-            value.textContent = text;
+            if (incident) {
+                const details = document.createElement("dl");
+                details.className = "wmsplus-history-incident";
+                const responsible = [incident.actorId, incident.actorName].filter(Boolean).join(" · ");
+                const fields = [
+                    ["Дата", formatTimestamp(incident.at)],
+                    ["ШК", incident.shk],
+                    ["Второй ШК", incident.otherShk],
+                    ["Склад", incident.warehouse],
+                    ["Ответственный", responsible],
+                    ["Комментарий", text],
+                ];
+                for (const [name, content] of fields) {
+                    if (!content) continue;
+                    const term = document.createElement("dt");
+                    const description = document.createElement("dd");
+                    term.textContent = name;
+                    description.textContent = content;
+                    details.append(term, description);
+                }
+                value.append(details);
+                const links = document.createElement("div");
+                links.className = "wmsplus-history-attachments";
+                incident.attachments.forEach((href, index) => {
+                    const link = document.createElement("a");
+                    link.href = href;
+                    link.target = "_blank";
+                    link.rel = "noopener noreferrer";
+                    link.textContent = "Вложение " + (index + 1);
+                    links.append(link);
+                });
+                if (!links.childElementCount) links.textContent = "Вложения отсутствуют";
+                value.append(links);
+            } else value.textContent = text;
             box.append(table);
             openComment = { row: detail, button };
             button.setAttribute("aria-expanded", "true");
@@ -424,7 +458,9 @@
         };
         const rowFont = typography(firstNativeRow);
         const cellFonts = nativeCells.map(typography);
-        ordered.forEach(({ at, label, actorId, actorName, comment, warehouse, requestDetail = "" }) => {
+        ordered.forEach((event) => {
+            const { at, label, actorId, actorName, comment, warehouse, requestDetail = "" } = event;
+            const incident = event.incidentType ? { ...event, shk: active.shk } : null;
             const { code, description, tone } = presentEvent(label);
             const sentRequest = label.endsWith(" · Отправлен запрос");
             while (next < timedRows.length && (ascending ? timedRows[next].at <= at : timedRows[next].at >= at)) next++;
@@ -467,7 +503,7 @@
                 if (index === actorIdIndex) cell.textContent = actorId || "—";
                 if (index === actorNameIndex) cell.textContent = actorName || "—";
                 if (index === blockIndex) cell.textContent = warehouse || "—";
-                if (index === existingCommentIndex) putComment(cell, comment, row, sentRequest, requestDetail);
+                if (index === existingCommentIndex) putComment(cell, comment, row, sentRequest, requestDetail, incident);
                 if (index === descriptionIndex && addComment) {
                     const commentCell = row.insertCell();
                     commentCell.className = cell.className;
@@ -475,7 +511,7 @@
                     commentCell.classList.remove("mat-column-state_descr", "cdk-column-state_descr");
                     commentCell.classList.add("wmsplus-comment");
                     Object.assign(commentCell.style, cellFonts[index]);
-                    putComment(commentCell, comment, row, sentRequest, requestDetail);
+                    putComment(commentCell, comment, row, sentRequest, requestDetail, incident);
                 }
             });
         });
@@ -613,7 +649,7 @@
         const includeTaskStatus = active.taskStatusAccess;
         const includeVerdict = active.verdictAccess;
         if (!includeHistory && !includeTaskStatus && !includeVerdict) return;
-        const url = searchPage + "?itemHistory=5#shk=" + shk + "&wmsHistory=" + requestId;
+        const url = searchPage + "?itemHistory=6#shk=" + shk + "&wmsHistory=" + requestId;
         const overlay = globalThis.wmsPlusShowSearchOverlay(url, (frame) => {
             if (request?.requestId === requestId) {
                 frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk, includeHistory, includeTaskStatus, includeVerdict }, searchOrigin);
@@ -693,7 +729,7 @@
         }
         events = message.events.slice(0, 100)
             .filter((entry) => typeof entry?.at === "string" && typeof entry.label === "string" && entry.label.length <= 160)
-            .map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail }) => ({
+            .map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail, other_shk, media, media2 }) => ({
                 at: Date.parse(at),
                 label,
                 actorId: typeof actor_id === "string" && /^\d{1,32}$/.test(actor_id) ? actor_id : "",
@@ -702,6 +738,10 @@
                 requestDetail: typeof request_detail === "string" ? request_detail.slice(0, 2000).trim() : "",
                 warehouse: typeof warehouse === "string" ? warehouse.slice(0, 160).trim() : "",
                 incidentType: incidentTypes.has(incident_type) ? incident_type : "",
+                otherShk: typeof other_shk === "string" && /^\d{6,32}$/.test(other_shk) ? other_shk : "",
+                attachments: [...new Set([media, media2]
+                    .map((link) => typeof link === "string" && link.length <= 4096 ? requestUrl(link.trim(), "") : "")
+                    .filter(Boolean))],
             }))
             .filter(({ at }) => Number.isFinite(at))
             .sort((a, b) => b.at - a.at);

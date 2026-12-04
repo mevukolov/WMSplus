@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "WMS+ — Поиск по ШК",
   "description": "Открывает поиск WMS+ по выделенному ШК на рабочей странице.",
-  "version": "0.9.7",
+  "version": "0.9.8",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "contextMenus", "scripting", "sidePanel", "storage"],
   "background": { "service_worker": "worker.js", "type": "module" },

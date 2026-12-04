@@ -93,3 +93,13 @@ app-goods-history:has(> .wmsplus-history-verdict:not([hidden])) { grid-template-
 .wmsplus-history-detail table { width: 100%; }
 .wmsplus-history-detail th { font-weight: 600; text-align: start; }
 .wmsplus-history-detail td td { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.wmsplus-history-incident {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 12px;
+    margin: 0 0 8px;
+}
+.wmsplus-history-incident dt { font-weight: 600; }
+.wmsplus-history-incident dd { margin: 0; overflow-wrap: anywhere; }
+.wmsplus-history-attachments { display: flex; flex-wrap: wrap; gap: 8px 16px; }

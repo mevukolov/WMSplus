@@ -39,7 +39,7 @@
             }
             localStorage.removeItem("user");
         }
-        const mode = embeddedHistory ? "?itemHistory=5"
+        const mode = embeddedHistory ? "?itemHistory=6"
             : extensionSearch ? "?extensionSearch=1" : extensionHistory ? "?extensionHistory=1" : "";
         window.location.replace("search_login.html" + mode + linkedFragment);
         return null;
@@ -84,8 +84,8 @@
                 respond({
                     taskStatus,
                     canAddVerdict,
-                    events: data.map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail }) => ({
-                        at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail,
+                    events: data.map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail, other_shk, media, media2 }) => ({
+                        at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail, other_shk, media, media2,
                     })),
                 });
             } catch {

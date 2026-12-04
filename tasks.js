@@ -11320,7 +11320,7 @@
             send("wmsplus-open-native-item-history", { shk });
         }
 
-        function addRow(label, note, onClick, price) {
+        function addRow(label, note, onClick, price, count) {
             const row = document.createElement(onClick ? "button" : "div");
             row.className = "wms-taskbook-row";
             const title = document.createElement("strong");
@@ -11330,7 +11330,12 @@
             const copy = document.createElement("span");
             copy.append(title, caption);
             row.append(copy);
-            if (price !== undefined) row.append(priceBadge(price));
+            if (count !== undefined) {
+                const total = document.createElement("strong");
+                total.className = "wms-taskbook-count";
+                total.textContent = "Задач: " + count;
+                row.append(total);
+            } else if (price !== undefined) row.append(priceBadge(price));
             if (onClick) {
                 row.type = "button";
                 row.addEventListener("click", onClick);
@@ -11405,7 +11410,7 @@
                 list.classList.add("wms-taskbook-home");
                 for (const [zone, items] of groups) {
                     const amount = items.reduce((sum, item) => sum + (item.price || 0), 0);
-                    addRow(zone, "Задач: " + items.length, () => { view = { zone }; render(); }, amount);
+                    addRow(zone, formatMoney(amount), () => { view = { zone }; render(); }, undefined, items.length);
                 }
             } else if (task) {
                 renderTare(task);
