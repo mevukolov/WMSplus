@@ -33,3 +33,10 @@ mat-sidenav-content[data-wmsplus-workspace-active] > :not(.wmsplus-opp-workspace
 }
 
 .wmsplus-opp-drawer[hidden] { display: none; }
+
+.wmsplus-opp-drawer.wmsplus-taskbook {
+    inset: 44px 12px 12px auto;
+    width: min(390px, calc(100vw - 24px));
+    height: calc(100dvh - 56px);
+    border-radius: 18px;
+}

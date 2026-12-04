@@ -3,18 +3,19 @@
     if (!workspace && (window.parent === window || new URLSearchParams(location.search).get("wmsEmbed") !== "opp")) return;
 
     const requestedDrawer = workspace && window.parent !== window ? new URLSearchParams(location.search).get("drawer") : "";
-    const drawer = ["notifications", "feed", "shift"].includes(requestedDrawer) ? requestedDrawer : "";
+    const drawer = ["taskbook", "notifications", "feed", "shift"].includes(requestedDrawer) ? requestedDrawer : "";
     const requestedShk = workspace && window.parent !== window ? new URLSearchParams(location.search).get("verdictShk") : "";
     const verdictShk = !drawer && /^[0-9]{6,32}$/.test(requestedShk || "") ? requestedShk : "";
     const inlineVerdict = Boolean(verdictShk) && new URLSearchParams(location.search).get("inlineVerdict") === "1";
-    const accessCode = workspace ? (drawer ? "wms_ext_" + drawer : "wms_ext_tasks") : "opp_tasks";
-    const loginParams = new URLSearchParams({ workspace: "opp", headerMenu: "8" });
+    const accessCode = workspace ? (drawer && drawer !== "taskbook" ? "wms_ext_" + drawer : "wms_ext_tasks") : "opp_tasks";
+    const loginParams = new URLSearchParams({ workspace: "opp", headerMenu: "9" });
     if (drawer) loginParams.set("drawer", drawer);
     if (verdictShk) loginParams.set("verdictShk", verdictShk);
     if (inlineVerdict) loginParams.set("inlineVerdict", "1");
     const loginUrl = workspace ? "search_login.html?" + loginParams + "#wmsPage=opp-workspace" : "search_login.html#wmsPage=opp";
     const root = document.documentElement;
     if (drawer) root.classList.add("wms-opp-drawer");
+    if (drawer === "taskbook") root.classList.add("wms-taskbook-page");
     if (verdictShk) root.classList.add("wms-native-verdict");
     if (inlineVerdict) root.classList.add("wms-native-verdict-inline");
     root.classList.add("wms-opp-embed-pending");

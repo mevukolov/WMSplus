@@ -11288,6 +11288,141 @@
         }
     }
 
+    function openTaskbook(user) {
+        const corporateOrigin = "https://wms.wbwh.tech";
+        const send = (type, fields = {}) => window.parent.postMessage({ type, ...fields }, corporateOrigin);
+        const storageKey = "wmsplus-taskbook-view:" + user.id;
+        let view = {};
+        try { view = JSON.parse(sessionStorage.getItem(storageKey) || "{}") || {}; } catch {}
+        let groups;
+        let koUnavailable = false;
+        const panel = document.createElement("section");
+        panel.className = "wms-taskbook";
+        panel.setAttribute("aria-label", "Задачник");
+        panel.innerHTML = "<header class='wms-taskbook-head'><button type='button' class='btn btn-square' data-back aria-label='Назад' hidden>←</button>"
+            + "<h1>Задачник</h1><button type='button' class='btn btn-square' data-refresh aria-label='Обновить список' title='Обновить список'>↻</button>"
+            + "<button type='button' class='btn btn-square' data-close aria-label='Закрыть задачник'>×</button></header>"
+            + "<nav class='wms-taskbook-tabs' aria-label='Участки'></nav><div class='wms-taskbook-list' aria-live='polite'></div>";
+        const back = panel.querySelector("[data-back]");
+        const refresh = panel.querySelector("[data-refresh]");
+        const tabs = panel.querySelector("nav");
+        const list = panel.querySelector(".wms-taskbook-list");
+
+        function persist() {
+            view.scroll = list.scrollTop;
+            try { sessionStorage.setItem(storageKey, JSON.stringify(view)); } catch {}
+        }
+
+        function openHistory(shk) {
+            persist();
+            send("wmsplus-open-native-item-history", { shk });
+        }
+
+        function addRow(label, note, onClick) {
+            const row = document.createElement(onClick ? "button" : "div");
+            row.className = "wms-taskbook-row";
+            const title = document.createElement("strong");
+            title.textContent = label;
+            const caption = document.createElement("small");
+            caption.textContent = note;
+            row.append(title, caption);
+            if (onClick) {
+                row.type = "button";
+                row.addEventListener("click", onClick);
+            }
+            list.append(row);
+        }
+
+        function render() {
+            if (!groups) return;
+            if (!groups.has(view.zone)) {
+                view = { zone: [...groups.keys()].find((zone) => groups.get(zone).length) || groups.keys().next().value };
+            }
+            const rows = groups.get(view.zone) || [];
+            const task = rows.find((row) => row.id === view.taskId);
+            if (!task) delete view.taskId;
+            back.hidden = !task;
+            tabs.hidden = Boolean(task);
+            tabs.replaceChildren(...[...groups].map(([zone, items]) => {
+                const tab = document.createElement("button");
+                tab.type = "button";
+                tab.textContent = zone + " · " + items.length;
+                tab.setAttribute("aria-pressed", String(zone === view.zone));
+                tab.addEventListener("click", () => { view = { zone }; render(); });
+                return tab;
+            }));
+            list.replaceChildren();
+            if (task) {
+                const heading = document.createElement("h2");
+                heading.textContent = task.title;
+                list.append(heading);
+                task.shks.forEach((shk) => addRow("ШК " + shk, "Открыть историю →", () => openHistory(shk)));
+            } else if (koUnavailable && view.zone === KO_SECTION) {
+                list.textContent = "Не удалось загрузить заявки КО. Нажмите «Обновить список».";
+            } else if (!rows.length) {
+                list.textContent = "На участке нет активных задач.";
+            } else {
+                rows.forEach((row) => {
+                    const open = row.tare ? () => { view = { zone: view.zone, taskId: row.id, taskListScroll: list.scrollTop }; render(); }
+                        : row.shks.length ? () => openHistory(row.shks[0]) : null;
+                    const note = row.tare ? row.shks.length + " ШК · Открыть список →"
+                        : row.shks[0] ? "ШК " + row.shks[0] + " · Открыть историю →" : "ШК пока отсутствует";
+                    addRow(row.title, note, open);
+                });
+            }
+            tabs.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+            list.scrollTop = Number(view.scroll) || 0;
+            persist();
+        }
+
+        async function load() {
+            refresh.disabled = true;
+            if (!groups) list.textContent = "Загружаем задачи…";
+            try {
+                const db = supabaseDb();
+                const [rows, ko] = await Promise.all([
+                    fetchReviewTaskRows(db),
+                    db.rpc("wms_ko_review_queue").then((response) => response, () => ({ error: true })),
+                    loadReviewZones(),
+                ]);
+                koUnavailable = Boolean(ko.error);
+                groups = new Map([...new Set([...activeReviewZones(), ...REQUEST_SECTIONS, "Предсписок", "Чистые списания", KO_SECTION])]
+                    .map((zone) => [zone, []]));
+                const barcodeList = (values) => [...new Set(values.filter((shk) => typeof shk === "string" && /^[0-9]{6,32}$/.test(shk)))];
+                for (const row of rows) {
+                    const zone = isPrespisokTask(row) ? "Предсписок" : isPureLossesZoneTask(row) ? "Чистые списания"
+                        : requestSectionName(row) || taskSectionName(row);
+                    const shks = barcodeList(row.source_shk_ids || []);
+                    const tare = shks.length > 1 || (shks.length > 0 && isTareTask(row));
+                    if (!groups.has(zone)) groups.set(zone, []);
+                    groups.get(zone).push({ id: row.id, title: displayTaskTitle(row), shks, tare });
+                }
+                for (const row of ko.data || []) {
+                    if (["Завершено", "Отложено"].includes(koTaskStatus(row))) continue;
+                    groups.get(KO_SECTION).push({ id: row.id, title: koRequestListRow(row).title, shks: barcodeList([row.shk]) });
+                }
+                render();
+            } catch (error) {
+                list.textContent = "Не удалось загрузить задачи. Нажмите «Обновить список».";
+                console.warn("taskbook load failed:", error);
+            } finally {
+                refresh.disabled = false;
+            }
+        }
+
+        list.addEventListener("scroll", persist, { passive: true });
+        back.addEventListener("click", () => { view = { zone: view.zone, scroll: view.taskListScroll }; render(); });
+        refresh.addEventListener("click", load);
+        const close = () => send("wmsplus-opp-drawer-closed");
+        panel.querySelector("[data-close]").addEventListener("click", close);
+        document.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") close();
+        });
+        document.body.append(panel);
+        send("wmsplus-opp-menu-state");
+        void load();
+    }
+
     async function openNativeVerdict(shk) {
         if (window.wmsOppEmbed.inlineVerdict) $("taskDetailModal").removeAttribute("aria-modal");
         const tray = document.createElement("section");
@@ -26069,6 +26204,10 @@
             if (!user) return;
             const drawer = window.wmsOppEmbed.drawer;
             const verdictShk = window.wmsOppEmbed.verdictShk;
+            if (drawer === "taskbook") {
+                openTaskbook(user);
+                return;
+            }
             if (verdictShk) {
                 initEvents();
                 void openNativeVerdict(verdictShk);

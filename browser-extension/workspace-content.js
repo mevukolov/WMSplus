@@ -1,5 +1,5 @@
 (() => {
-    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=8", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
+    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=9", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
     const workspaceOrigin = new URL(tasksPage.url).origin;
     const rolesPage = {
         url: workspaceOrigin + "/WMSplus/access-manager-wms.html?v=3",
@@ -10,10 +10,11 @@
         title: "Генератор ШК", permission: "wms_ext_shk_generator", group: "Информация", linkClass: "wmsplus-generator-link",
     };
     const menuPages = [tasksPage, rolesPage, generatorPage];
-    const drawerAccess = { notifications: "wms_ext_notifications", feed: "wms_ext_feed", shift: "wms_ext_shift" };
+    const drawerAccess = { taskbook: "wms_ext_tasks", notifications: "wms_ext_notifications", feed: "wms_ext_feed", shift: "wms_ext_shift" };
     const replacedHeader = "data-wmsplus-header-replaced";
     let activeWorkspace;
     let activeDrawer;
+    const taskbookKey = "wmsplus-taskbook-open";
     const customGroups = new Map();
     const groupTemplates = new Map();
     let searchAccordion;
@@ -62,6 +63,8 @@
         headerMenu.setReady(allowed);
         headerMenu.setDrawerAccess((action) => access.has(drawerAccess[action]));
         if (activeDrawer && !access.has(drawerAccess[activeDrawer.action])) closeDrawer();
+        if (canUseTasks && !activeDrawer && sessionStorage.getItem(taskbookKey) === "1") openDrawer("taskbook");
+        if (allowed && !canUseTasks) sessionStorage.removeItem(taskbookKey);
         if (activeWorkspace && !access.has(activeWorkspace.page.permission)) closeWorkspace();
         if (!canSearch) document.getElementById("wmsplus-extension-search")?.remove();
         reconcile();
@@ -70,6 +73,7 @@
     function signOut(button) {
         if (signingOut || !button) return;
         signingOut = true;
+        sessionStorage.removeItem(taskbookKey);
         nativeLogout = button;
         setAccess(false);
         sendAuth("wmsplus-profile-logout");
@@ -132,7 +136,7 @@
         if (action === "logout") {
             confirmLogout();
         } else if (action === "profile") {
-            closeDrawer();
+            if (activeDrawer?.action !== "taskbook") closeDrawer();
             closeWorkspace();
             const profilePath = "/profile/employee-profile";
             if (location.pathname.replace(/\/$/, "") === profilePath) return;
@@ -140,6 +144,8 @@
                 .find((item) => new URL(item.href).pathname === profilePath);
             if (link) link.click();
             else location.assign(profilePath);
+        } else if (action === "taskbook" && canUseTasks) {
+            openDrawer(action);
         } else if (access.has(drawerAccess[action])) {
             if (activeWorkspace?.page === tasksPage) dispatchAction(activeWorkspace, action);
             else openDrawer(action);
@@ -243,15 +249,24 @@
     function closeDrawer() {
         if (!activeDrawer) return;
         clearTimeout(activeDrawer.timeout);
+        if (activeDrawer.action === "taskbook") sessionStorage.removeItem(taskbookKey);
         activeDrawer.frame.remove();
         activeDrawer = null;
     }
 
     function openDrawer(action) {
+        if (action === "taskbook" && activeDrawer?.action === action) {
+            activeDrawer.frame.focus();
+            return;
+        }
         closeDrawer();
         const frame = document.createElement("iframe");
         frame.className = "wmsplus-opp-drawer";
-        frame.title = { notifications: "Уведомления", feed: "Лента без ШК", shift: "Пульс смены" }[action];
+        if (action === "taskbook") {
+            frame.classList.add("wmsplus-taskbook");
+            sessionStorage.setItem(taskbookKey, "1");
+        }
+        frame.title = { taskbook: "Задачник", notifications: "Уведомления", feed: "Лента без ШК", shift: "Пульс смены" }[action];
         frame.referrerPolicy = "no-referrer";
         frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
         frame.allow = "clipboard-write";
@@ -467,7 +482,7 @@
 
     function reconcile() {
         pendingFrame = 0;
-        if (activeDrawer && activeDrawer.address !== location.href) closeDrawer();
+        if (activeDrawer && activeDrawer.action !== "taskbook" && activeDrawer.address !== location.href) closeDrawer();
         if (activeWorkspace && (!activeWorkspace.panel.isConnected || activeWorkspace.address !== location.href)) closeWorkspace();
         placeProfileLogin();
         reconcileMenu();
@@ -513,6 +528,13 @@
         }
         if (activeDrawer && event.source === activeDrawer.frame.contentWindow) {
             if (event.data?.type === "wmsplus-opp-drawer-closed") closeDrawer();
+            else if (activeDrawer.action === "taskbook" && canUseTasks && event.data?.type === "wmsplus-open-native-item-history") {
+                const shk = event.data.shk;
+                if (typeof shk === "string" && /^[0-9]{6,32}$/.test(shk)) {
+                    const path = "/goods/status/history?id=" + shk;
+                    if (location.pathname + location.search !== path) location.assign(path);
+                }
+            }
             else if (event.data?.type === "wmsplus-opp-menu-state") {
                 clearTimeout(activeDrawer.timeout);
                 activeDrawer.frame.hidden = false;

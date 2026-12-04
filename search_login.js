@@ -21,12 +21,12 @@
     const special = fragment.get("wmsSpecial");
     const params = new URLSearchParams(location.search);
     const drawer = params.get("drawer");
-    const drawerQuery = ["notifications", "feed", "shift"].includes(drawer) ? "&drawer=" + drawer : "";
+    const drawerQuery = ["taskbook", "notifications", "feed", "shift"].includes(drawer) ? "&drawer=" + drawer : "";
     const mode = embeddedHistory ? "?itemHistory=5" : params.get("extensionSearch") === "1" ? "?extensionSearch=1"
         : params.get("extensionHistory") === "1" ? "?extensionHistory=1" : "";
     const verdictShk = params.get("verdictShk") || "";
     const verdictQuery = /^[0-9]{6,32}$/.test(verdictShk) ? "&verdictShk=" + verdictShk + (params.get("inlineVerdict") === "1" ? "&inlineVerdict=1" : "") : "";
-    const searchPage = oppWorkspace ? "tasks-wms.html?headerMenu=8" + drawerQuery + verdictQuery : embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + mode + (/^[0-9]{6,32}$/.test(linkedShk)
+    const searchPage = oppWorkspace ? "tasks-wms.html?headerMenu=9" + drawerQuery + verdictQuery : embeddedOpp ? "tasks.html?wmsEmbed=opp" : "search.html" + mode + (/^[0-9]{6,32}$/.test(linkedShk)
         ? "#shk=" + linkedShk + (embeddedHistory ? "&wmsHistory=" + historyRequestId : "")
             + (["two", "empty"].includes(special) ? "&wmsSpecial=" + special : "") : "");
 

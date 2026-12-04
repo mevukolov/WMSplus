@@ -133,3 +133,57 @@ html.wms-native-verdict-inline #taskDetailModal .task-detail-card {
     .wms-native-verdict-inline #taskComposeBar .task-compose-defer,
     .wms-native-verdict-inline .task-verdict-popup.is-inline { animation: none; }
 }
+
+html.wms-taskbook-page body { display: block; padding: 0; margin: 0; }
+html.wms-taskbook-page body > :not(.wms-taskbook, .wms-opp-embed-notice) { display: none; }
+.wms-taskbook {
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 12px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100dvh;
+    padding: 14px;
+    border: 1px solid #e4ddf6;
+    border-radius: 18px;
+    background: #fff;
+    color: #242038;
+    animation: wms-taskbook-in .28s cubic-bezier(.22,.9,.28,1);
+}
+.wms-taskbook-head { display: flex; align-items: center; gap: 8px; }
+.wms-taskbook-head h1 { flex: 1; margin: 0; font-size: 19px; }
+.wms-taskbook-head .btn { flex: none; }
+.wms-taskbook-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 6px; }
+.wms-taskbook-tabs[hidden], .wms-taskbook [hidden] { display: none; }
+.wms-taskbook-tabs button {
+    flex: none;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 12px;
+    background: #f3f1f8;
+    color: inherit;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+.wms-taskbook-tabs button[aria-pressed="true"] { color: #fff; background: #623cea; }
+.wms-taskbook-list { grid-row: 3; display: grid; align-content: start; gap: 7px; overflow-y: auto; overscroll-behavior: contain; }
+.wms-taskbook-list h2 { margin: 0 0 4px; font-size: 15px; }
+.wms-taskbook-row {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #ece8f4;
+    border-radius: 12px;
+    background: #faf8fe;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+button.wms-taskbook-row { cursor: pointer; transition: background .15s ease; }
+button.wms-taskbook-row:hover { background: #f0ebff; }
+.wms-taskbook-row small { color: #5d5671; }
+@keyframes wms-taskbook-in { from { opacity: 0; transform: translateX(10px); } }
+@media (prefers-reduced-motion: reduce) { .wms-taskbook { animation: none; } }
