@@ -106,6 +106,7 @@
 
     let verdictMenu;
     let historyMenu;
+    const violationChoiceLabels = new Map([["zone", "Участок"], ["type", "Тип нарушения"]]);
 
     function menuButton(label, action) {
         const button = document.createElement("button");
@@ -127,30 +128,31 @@
 
     function closeVerdictMenu(notify = false) {
         if (!verdictMenu) return;
-        const type = verdictMenu.dataset.kind === "violation" ? "wmsplus-violation-type-dismiss" : "wmsplus-verdict-menu-dismiss";
+        const choice = verdictMenu.dataset.choice;
+        const type = choice ? "wmsplus-violation-choice-dismiss" : "wmsplus-verdict-menu-dismiss";
         verdictMenu.remove();
         verdictMenu = null;
-        if (notify) verdictEditor?.frame.contentWindow?.postMessage({ type }, searchOrigin);
+        if (notify) verdictEditor?.frame.contentWindow?.postMessage({ type, choice }, searchOrigin);
     }
 
-    function showVerdictMenu({ labels, selected, left, top }, kind = "verdict") {
+    function showVerdictMenu({ labels, selected, left, top }, choice) {
         if (!Array.isArray(labels) || !labels.length || !Number.isFinite(left) || !Number.isFinite(top)) return;
         closeVerdictMenu();
         closeHistoryMenu();
         const frame = verdictEditor.frame.getBoundingClientRect();
         const menu = document.createElement("div");
         menu.className = "wmsplus-verdict-menu";
-        menu.dataset.kind = kind;
+        if (choice) menu.dataset.choice = choice;
         menu.setAttribute("role", "group");
-        menu.setAttribute("aria-label", kind === "violation" ? "Тип нарушения" : "Вердикт");
+        menu.setAttribute("aria-label", violationChoiceLabels.get(choice) || "Вердикт");
         menu.style.left = Math.max(8, Math.min(innerWidth - 288, frame.left + left)) + "px";
         menu.style.bottom = Math.max(8, innerHeight - frame.top - top + 8) + "px";
         menu.style.maxHeight = Math.max(80, frame.top + top - 16) + "px";
         labels.forEach((label, index) => {
             if (typeof label !== "string") return;
             const button = menuButton(label, () => {
-                const type = kind === "violation" ? "wmsplus-violation-type-select" : "wmsplus-verdict-menu-select";
-                verdictEditor?.frame.contentWindow?.postMessage({ type, index, label }, searchOrigin);
+                const type = choice ? "wmsplus-violation-choice-select" : "wmsplus-verdict-menu-select";
+                verdictEditor?.frame.contentWindow?.postMessage({ type, choice, index, label }, searchOrigin);
                 closeVerdictMenu();
             });
             if (index === selected) button.setAttribute("aria-current", "true");
@@ -233,7 +235,7 @@
         frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
         frame.allow = "clipboard-write";
         frame.hidden = true;
-        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=17&inlineVerdict=1&verdictShk=" + active.shk;
+        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=18&inlineVerdict=1&verdictShk=" + active.shk;
         verdictEditor = { frame, shk: active.shk, timeout: setTimeout(closeVerdictEditor, 20000) };
         verdictButton.disabled = true;
         verdictBar.setAttribute("aria-busy", "true");
@@ -926,10 +928,10 @@
                 showVerdictMenu(event.data);
             } else if (event.data?.type === "wmsplus-verdict-menu-close") {
                 closeVerdictMenu();
-            } else if (event.data?.type === "wmsplus-violation-type-open") {
-                showVerdictMenu(event.data, "violation");
-            } else if (event.data?.type === "wmsplus-violation-type-close") {
-                if (verdictMenu?.dataset.kind === "violation") closeVerdictMenu();
+            } else if (event.data?.type === "wmsplus-violation-choice-open") {
+                if (violationChoiceLabels.has(event.data.choice)) showVerdictMenu(event.data, event.data.choice);
+            } else if (event.data?.type === "wmsplus-violation-choice-close") {
+                if (violationChoiceLabels.has(event.data.choice) && verdictMenu?.dataset.choice === event.data.choice) closeVerdictMenu();
             } else if (event.data?.type === "wmsplus-native-verdict-resize") {
                 const height = event.data.height;
                 if (Number.isFinite(height) && height > 0) {

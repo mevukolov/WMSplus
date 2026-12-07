@@ -134,12 +134,16 @@ app-goods-history:has(> .wmsplus-history-verdict:not([hidden])) { grid-template-
 }
 
 .wmsplus-history-menu { width: min(226px, calc(100vw - 16px)); }
-.wmsplus-pick-culprit > tr:has(.mat-column-state_employee_id):hover > td,
 tr.wmsplus-culprit-selected > td {
     background: #e9dcff;
 }
 .wmsplus-pick-culprit > tr:has(.mat-column-state_employee_id):hover > td {
+    background: #e01641;
+    color: #fff;
     cursor: crosshair;
+}
+.wmsplus-pick-culprit > tr:has(.mat-column-state_employee_id):hover > td a {
+    color: inherit;
 }
 .wmsplus-culprit-pill {
     display: inline-block;

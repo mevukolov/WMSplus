@@ -11594,17 +11594,20 @@
         window.addEventListener("message", (event) => {
             if (event.origin !== "https://wms.wbwh.tech" || event.source !== window.parent) return;
             if (event.data?.type === "wmsplus-verdict-menu-dismiss") closeTaskVerdictPicker();
-            if (event.data?.type === "wmsplus-violation-type-dismiss") closeViolationTypeMenu();
-            if (event.data?.type === "wmsplus-violation-type-select" && state.violationPrompt.pending
-                && $("violationTypeTrigger").getAttribute("aria-expanded") === "true") {
-                const select = $("violationTypeInput");
-                const option = select.options[event.data.index];
-                if (option && option.textContent === event.data.label) {
-                    select.selectedIndex = event.data.index;
-                    updateViolationTypeTrigger();
+            if (event.data?.type === "wmsplus-violation-choice-dismiss") {
+                closeViolationChoiceMenu(activeViolationChoice(event.data.choice));
+            }
+            if (event.data?.type === "wmsplus-violation-choice-select" && state.violationPrompt.pending) {
+                const trigger = activeViolationChoice(event.data.choice);
+                if (!trigger) return;
+                const select = trigger.previousElementSibling;
+                const { index, label } = event.data;
+                if (Number.isInteger(index) && select.options[index]?.textContent === label) {
+                    select.selectedIndex = index;
+                    select.dispatchEvent(new Event("change"));
                 }
-                closeViolationTypeMenu();
-                $("violationTypeTrigger").focus({ preventScroll: true });
+                closeViolationChoiceMenu(trigger);
+                trigger.focus({ preventScroll: true });
             }
             if (event.data?.type === "wmsplus-violation-culprit" && state.violationPrompt.pending
                 && /^\d{1,20}$/.test(event.data.id)) {
@@ -19045,22 +19048,24 @@
         return employeeNumericId(direct && direct.employee_id) || numericEmployeeId(value);
     }
 
-    function updateViolationTypeTrigger() {
-        const select = $("violationTypeInput");
-        const trigger = $("violationTypeTrigger");
-        if (!window.wmsOppEmbed?.inlineVerdict) return;
+    function updateViolationChoice(trigger) {
+        const select = trigger.previousElementSibling;
         select.hidden = true;
         trigger.hidden = false;
         trigger.disabled = !select.options.length;
-        trigger.textContent = select.selectedOptions[0]?.textContent || "Тип нарушения";
+        trigger.textContent = select.selectedOptions[0]?.textContent || trigger.getAttribute("aria-label");
         trigger.title = trigger.textContent;
     }
 
-    function closeViolationTypeMenu() {
-        const trigger = $("violationTypeTrigger");
-        if (trigger.getAttribute("aria-expanded") !== "true") return;
+    function activeViolationChoice(choice) {
+        const trigger = $("violationModal").querySelector("[data-violation-choice][aria-expanded='true']");
+        return choice === undefined || trigger?.dataset.violationChoice === choice ? trigger : null;
+    }
+
+    function closeViolationChoiceMenu(trigger) {
+        if (!trigger) return;
         trigger.setAttribute("aria-expanded", "false");
-        window.parent.postMessage({ type: "wmsplus-violation-type-close" }, "https://wms.wbwh.tech");
+        window.parent.postMessage({ type: "wmsplus-violation-choice-close", choice: trigger.dataset.violationChoice }, "https://wms.wbwh.tech");
     }
 
     function renderViolationModal(preserveInputs) {
@@ -19084,15 +19089,16 @@
             // type. The first contextual option becomes the safe default.
             if (!typeSelect.value && typeSelect.options.length) typeSelect.selectedIndex = 0;
         }
+        if (zoneSelect && previousZone) zoneSelect.value = previousZone;
         if (window.wmsOppEmbed?.inlineVerdict) {
-            updateViolationTypeTrigger();
+            updateViolationChoice($("violationZoneTrigger"));
+            updateViolationChoice($("violationTypeTrigger"));
             employeeInput.removeAttribute("list");
             if (!preserveInputs) {
                 employeeInput.classList.remove("is-picked");
                 employeeInput.removeAttribute("title");
             }
         } else if (employeeList) employeeList.innerHTML = violationEmployeeDatalistHtml();
-        if (zoneSelect && previousZone) zoneSelect.value = previousZone;
         if (employeeInput) employeeInput.value = previousEmployeeId || violationEmployeeIdFromValue(pending.employeeId);
         if (comment) comment.value = previousComment;
         const status = $("violationModalStatus");
@@ -19100,7 +19106,7 @@
     }
 
     function closeViolationModal() {
-        closeViolationTypeMenu();
+        closeViolationChoiceMenu(activeViolationChoice());
         if (window.wmsOppEmbed?.inlineVerdict) window.parent.postMessage({ type: "wmsplus-violation-pick-close" }, "https://wms.wbwh.tech");
         state.violationPrompt.pending = null;
         setFlowModalOpen("violationModal", false);
@@ -25979,26 +25985,30 @@
             // area a one-click correction instead of a form restart.
             renderViolationModal(true);
         });
-        const typeTrigger = $("violationTypeTrigger");
-        typeTrigger.addEventListener("click", () => {
-            if (typeTrigger.getAttribute("aria-expanded") === "true") {
-                closeViolationTypeMenu();
-                return;
-            }
-            const select = $("violationTypeInput");
-            const { left, top } = typeTrigger.getBoundingClientRect();
-            typeTrigger.setAttribute("aria-expanded", "true");
-            window.parent.postMessage({
-                type: "wmsplus-violation-type-open", left, top,
-                labels: [...select.options].map((option) => option.textContent),
-                selected: select.selectedIndex,
-            }, "https://wms.wbwh.tech");
+        $("violationTypeInput").addEventListener("change", () => {
+            if (window.wmsOppEmbed?.inlineVerdict) updateViolationChoice($("violationTypeTrigger"));
         });
+        for (const trigger of $("violationModal").querySelectorAll("[data-violation-choice]")) {
+            trigger.addEventListener("click", () => {
+                const open = activeViolationChoice();
+                closeViolationChoiceMenu(open);
+                if (open === trigger) return;
+                const select = trigger.previousElementSibling;
+                const { left, top } = trigger.getBoundingClientRect();
+                trigger.setAttribute("aria-expanded", "true");
+                window.parent.postMessage({
+                    type: "wmsplus-violation-choice-open", choice: trigger.dataset.violationChoice, left, top,
+                    labels: [...select.options].map((option) => option.textContent),
+                    selected: select.selectedIndex,
+                }, "https://wms.wbwh.tech");
+            });
+        }
         $("violationModal").addEventListener("pointerdown", (event) => {
-            if (!typeTrigger.contains(event.target)) closeViolationTypeMenu();
+            const open = activeViolationChoice();
+            if (open && !open.contains(event.target)) closeViolationChoiceMenu(open);
         });
-        typeTrigger.addEventListener("keydown", (event) => {
-            if (event.key === "Escape") closeViolationTypeMenu();
+        $("violationModal").addEventListener("keydown", (event) => {
+            if (event.key === "Escape") closeViolationChoiceMenu(activeViolationChoice());
         });
         $("violationEmployeeInput").addEventListener("click", () => {
             if (window.wmsOppEmbed?.inlineVerdict) window.parent.postMessage({ type: "wmsplus-violation-pick" }, "https://wms.wbwh.tech");

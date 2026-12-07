@@ -6,12 +6,12 @@ layout: null
 {%- assign header_content = tasks_page | split: header_start | slice: 1, 1 | first | split: '</header>' | first -%}
 {%- capture tasks_header -%}{{ header_start }}{{ header_content }}</header>{%- endcapture -%}
 {%- capture workspace_menu -%}<div hidden>{{ header_content }}</div>{%- endcapture -%}
-{%- assign workspace_style = '<style>body > .tasks-wrap { padding-top: 0; }.tasks-home-group-dev,.flow-home-banner[data-dev-only]{display:none!important}html.wms-opp-drawer,html.wms-opp-drawer body{background:transparent!important}html.wms-opp-drawer body > :not(.tasks-flow-modal):not(.wms-opp-embed-notice):not(.wms-taskbook){visibility:hidden}</style><link rel="stylesheet" href="tasks-wms.css?v=12"></head>' -%}
+{%- assign workspace_style = '<style>body > .tasks-wrap { padding-top: 0; }.tasks-home-group-dev,.flow-home-banner[data-dev-only]{display:none!important}html.wms-opp-drawer,html.wms-opp-drawer body{background:transparent!important}html.wms-opp-drawer body > :not(.tasks-flow-modal):not(.wms-opp-embed-notice):not(.wms-taskbook){visibility:hidden}</style><link rel="stylesheet" href="tasks-wms.css?v=13"></head>' -%}
 {%- assign workspace_scripts = '<script src="opp-workspace-menu.js?v=20261203-inline-verdict"></script></body>' -%}
 {{- tasks_page
     | replace_first: tasks_header, workspace_menu
     | replace_first: '</head>', workspace_style
     | replace_first: 'src="opp-embed.js?', 'src="opp-embed.js?workspace=10&amp;'
-    | replace_first: 'src="tasks.js?', 'src="tasks.js?nativeVerdict=12&amp;'
+    | replace_first: 'src="tasks.js?', 'src="tasks.js?nativeVerdict=13&amp;'
     | replace_first: '</body>', workspace_scripts
 -}}

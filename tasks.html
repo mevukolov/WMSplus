@@ -3440,10 +3440,11 @@
         <div class="violation-form">
             <label class="violation-form-field">Участок
                 <select id="violationZoneInput"></select>
+                <button id="violationZoneTrigger" class="violation-choice-trigger" data-violation-choice="zone" type="button" aria-label="Участок" aria-expanded="false" hidden></button>
             </label>
             <label class="violation-form-field">Тип нарушения
                 <select id="violationTypeInput"></select>
-                <button id="violationTypeTrigger" class="violation-type-trigger" type="button" aria-label="Тип нарушения" aria-expanded="false" hidden></button>
+                <button id="violationTypeTrigger" class="violation-choice-trigger" data-violation-choice="type" type="button" aria-label="Тип нарушения" aria-expanded="false" hidden></button>
             </label>
             <label class="violation-form-field">ID виновника
                 <input id="violationEmployeeInput" type="text" inputmode="numeric" pattern="[0-9]*" list="violationEmployeeList" placeholder="Например, 1034305" autocomplete="off">
@@ -4075,7 +4076,7 @@
 <script src="opp-embed.js?v=20261202"></script>
 <script src="task-verdicts.js"></script>
 <script src="special-info.js?v=20261202"></script>
-<script src="tasks.js?v=20261207-violation-controls"></script>
+<script src="tasks.js?v=20261207-violation-choices"></script>
 <script src="print-tspl.js"></script>
 <script src="no_shk_zone.js"></script>
 <script src="intake_search.js"></script>
