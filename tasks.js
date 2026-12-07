@@ -11442,7 +11442,7 @@
                     const open = row.tare ? () => { view = { mode: view.mode, zone: view.zone, taskId: row.id, taskListScroll: list.scrollTop }; render(); }
                         : row.shks.length ? () => openHistory(row.shks[0]) : null;
                     const note = row.tare ? row.shks.length + " ШК · Открыть список →"
-                        : row.shks[0] ? "ШК " + row.shks[0] + " · Открыть историю →" : "ШК пока отсутствует";
+                        : row.shks[0] ? "ШК " + row.shks[0] : "ШК пока отсутствует";
                     addRow(row.title, note, open, row.price, undefined, row.tare ? null : row.shks[0]);
                 });
             }

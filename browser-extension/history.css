@@ -153,8 +153,49 @@ tr.wmsplus-culprit-selected > td {
     color: #fff;
     font-weight: 700;
 }
-.wmsplus-note-dialog { border: 1px solid #ded5f2; border-radius: 14px; padding: 18px; width: min(440px, 85vw); }
+.wmsplus-note-dialog {
+    box-sizing: border-box;
+    width: min(460px, calc(100vw - 32px));
+    padding: 20px;
+    border: 1px solid #e3dcfa;
+    border-radius: 20px;
+    background: #fff;
+    box-shadow: 0 16px 54px #24203840;
+    color: #242038;
+    font: 14px/1.45 system-ui, sans-serif;
+}
 .wmsplus-note-dialog::backdrop { background: #24203855; }
-.wmsplus-note-dialog label, .wmsplus-note-dialog textarea { display: block; width: 100%; }
-.wmsplus-note-dialog textarea { box-sizing: border-box; margin-top: 6px; }
-.wmsplus-note-dialog button { margin-right: 8px; }
+.wmsplus-note-dialog label { display: block; font-size: 15px; font-weight: 750; }
+.wmsplus-note-dialog h3 { margin: 0 0 10px; font-size: 17px; }
+.wmsplus-note-dialog :is(textarea, select) {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid #ded5f2;
+    border-radius: 11px;
+    background: #faf8ff;
+    color: inherit;
+    font: 14px/1.45 system-ui, sans-serif;
+}
+.wmsplus-note-dialog textarea { display: block; margin-top: 8px; min-height: 96px; resize: vertical; }
+.wmsplus-note-dialog :is(textarea, select, button):focus-visible {
+    outline: 2px solid #7855e7;
+    outline-offset: 2px;
+}
+.wmsplus-note-dialog p[role="status"] { color: #b32643; }
+.wmsplus-note-dialog p[role="status"]:empty { display: none; }
+.wmsplus-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.wmsplus-dialog-actions button {
+    min-height: 36px;
+    padding: 6px 13px;
+    border: 1px solid #e1d7fa;
+    border-radius: 10px;
+    background: #f3edff;
+    color: #4a2bb5;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+.wmsplus-dialog-actions button.wmsplus-dialog-primary { border-color: #623cea; background: #623cea; color: #fff; }
+.wmsplus-dialog-actions button:hover:not(:disabled) { filter: brightness(.96); }
+.wmsplus-dialog-actions button:disabled { opacity: .6; cursor: wait; }

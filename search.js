@@ -39,7 +39,7 @@
             }
             localStorage.removeItem("user");
         }
-        const mode = embeddedHistory ? "?itemHistory=7"
+        const mode = embeddedHistory ? "?itemHistory=8"
             : extensionSearch ? "?extensionSearch=1" : extensionHistory ? "?extensionHistory=1" : "";
         window.location.replace("search_login.html" + mode + linkedFragment);
         return null;
@@ -75,6 +75,18 @@
                     respond(error ? { noteError: error.message } : { notes });
                     return;
                 }
+                if (request.reopen) {
+                    if (request.includeVerdict !== true || request.includeTaskStatus !== true) {
+                        respond({ reopenError: "Нет доступа к переоткрытию задач из истории." });
+                        return;
+                    }
+                    const { error } = await supabaseClient.rpc("wms_extension_reopen_task", {
+                        p_task_id: request.reopen.taskId, p_shk: linkedShk,
+                        p_expected_updated_at: request.reopen.updatedAt,
+                    });
+                    respond(error ? { reopenError: error.message } : { reopened: true });
+                    return;
+                }
                 const [history, task, verdict, rowNotes] = await Promise.allSettled([
                     request.includeHistory === false ? { data: [] } : supabaseClient.rpc("wms_extension_item_history", { p_shk: linkedShk }),
                     request.includeTaskStatus === false ? { data: null } : supabaseClient.rpc("wms_embedded_item_task_status", { p_shk: linkedShk }),
@@ -84,14 +96,20 @@
                 const canAddVerdict = verdict.status === "fulfilled" && !verdict.value.error
                     && Array.isArray(verdict.value.data) && verdict.value.data.length > 0;
                 const taskStatus = task.status === "fulfilled" && !task.value.error ? task.value.data : undefined;
+                let reopenTargets;
+                if (taskStatus === "completed" && request.includeVerdict === true) {
+                    const { data } = await supabaseClient.rpc("wms_extension_reopen_targets", { p_shk: linkedShk });
+                    reopenTargets = data;
+                }
                 const { data, error } = history.status === "fulfilled" ? history.value : {};
                 if (error || !Array.isArray(data)) {
-                    respond({ status: error?.code === "42501" ? "forbidden" : "unavailable", taskStatus, canAddVerdict });
+                    respond({ status: error?.code === "42501" ? "forbidden" : "unavailable", taskStatus, canAddVerdict, reopenTargets });
                     return;
                 }
                 respond({
                     taskStatus,
                     canAddVerdict,
+                    reopenTargets,
                     notes: rowNotes.status === "fulfilled" ? rowNotes.value.data : undefined,
                     events: data.map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail, other_shk, media, media2 }) => ({
                         at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail, other_shk, media, media2,

@@ -8,11 +8,12 @@
         ["shift", "tasksMenuStaffStats"],
     ]);
     const drawer = window.wmsOppEmbed.drawer;
+    const feedItem = window.wmsOppEmbed.feedItem;
     const drawerControl = ["notifications", "feed", "shift"].includes(drawer) && controls.get(drawer);
     if (drawerControl) document.documentElement.classList.add("wms-opp-drawer");
 
     document.addEventListener("DOMContentLoaded", () => {
-        void window.wmsOppEmbed.ready.then((user) => {
+        void window.wmsOppEmbed.ready.then(async (user) => {
             if (!user) return;
             if (window.wmsOppEmbed.verdictShk) {
                 const resize = window.wmsOppEmbed.inlineVerdict ? new ResizeObserver(() => {
@@ -55,7 +56,21 @@
             document.addEventListener("keydown", (event) => { if (event.key === "Escape") dismiss(); });
             if (notifications) new MutationObserver(sendState).observe(notifications, { attributes: true, attributeFilter: ["class"] });
             if (drawerControl) {
-                document.getElementById(drawerControl)?.click();
+                if (feedItem) {
+                    try {
+                        const { data: item, error } = await window.supabaseClient.rpc("wms_extension_no_shk_card", { p_id: feedItem });
+                        if (error || !item || !window.__openIntakeSubmissionCard) throw new Error();
+                        window.__openIntakeSubmissionCard(item);
+                    } catch {
+                        const info = document.getElementById("intakeSearchPhotoInfoContent");
+                        info.textContent = "Не удалось открыть карточку товара.";
+                        document.getElementById("intakeSearchPhotoImg").hidden = true;
+                        document.getElementById("intakeAssignShkRow").hidden = true;
+                        const modal = document.getElementById("intakeSearchPhotoModal");
+                        modal.classList.add("active");
+                        modal.setAttribute("aria-hidden", "false");
+                    }
+                } else document.getElementById(drawerControl)?.click();
                 const selector = "body > .tasks-flow-modal:is(.active, .is-closing)";
                 const observer = new MutationObserver(() => {
                     if (document.querySelector(selector)) return;

@@ -476,7 +476,7 @@
     function openPhotoLightbox(item, id, isBoxMode) {
         const img = $("intakeSearchPhotoImg");
         const infoContent = $("intakeSearchPhotoInfoContent");
-        if (!img || !infoContent || !item.photo_path) return;
+        if (!img || !infoContent) return;
         currentLightboxId = id || null;
         const when = new Date(item.created_at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
         const isShredder = item.item_type === "Шредер";
@@ -540,7 +540,9 @@
             : "";
         const employeeLine = "<div class='row'><b>Сотрудник:</b> " + escapeHtmlLocal(item.full_name || "-")
             + (item.employee_id ? " (№" + escapeHtmlLocal(String(item.employee_id)) + ")" : "") + "</div>";
-        img.src = buildIntakePhotoUrl(item.photo_path);
+        img.hidden = !item.photo_path;
+        if (item.photo_path) img.src = buildIntakePhotoUrl(item.photo_path);
+        else img.removeAttribute("src");
         infoContent.innerHTML = areaPillHtml(item.area)
             + "<div class='name'>" + nameLine + "</div>"
             + (item.category ? "<div class='category'>" + escapeHtmlLocal(item.category) + "</div>" : "")
@@ -726,7 +728,7 @@
     // existing #openIntakeSearch DOM-click convention already used for
     // cross-file wiring in this app, just as a plain function instead.
     window.__openIntakeSubmissionCard = function (item, isBoxMode) {
-        if (!item || !item.photo_path) return;
+        if (!item) return;
         const id = "ext" + (++itemAutoId);
         itemsById.set(id, item);
         openPhotoLightbox(item, id, Boolean(isBoxMode));

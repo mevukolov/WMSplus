@@ -93,6 +93,8 @@
     taskPill.className = "wmsplus-item-task-status";
     taskPill.setAttribute("role", "status");
     taskPill.hidden = true;
+    let reopenTargets = [];
+    let reopenDialog;
 
     const verdictBar = document.createElement("section");
     verdictBar.className = "wmsplus-history-verdict";
@@ -235,15 +237,19 @@
         frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
         frame.allow = "clipboard-write";
         frame.hidden = true;
-        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=18&inlineVerdict=1&verdictShk=" + active.shk;
+        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=19&inlineVerdict=1&verdictShk=" + active.shk;
         verdictEditor = { frame, shk: active.shk, timeout: setTimeout(closeVerdictEditor, 20000) };
         verdictButton.disabled = true;
         verdictBar.setAttribute("aria-busy", "true");
         verdictBar.append(frame);
     }
 
-    function showTaskStatus(value) {
+    function showTaskStatus(value, targets) {
         const label = taskStatuses.get(value);
+        reopenTargets = value === "completed" && Array.isArray(targets) ? targets : [];
+        if (reopenTargets.length) taskPill.tabIndex = 0;
+        else taskPill.removeAttribute("tabindex");
+        taskPill.title = reopenTargets.length ? "Действия с задачей доступны по правому клику" : "";
         taskPill.hidden = !label;
         if (label) {
             taskPill.textContent = label;
@@ -573,11 +579,13 @@
         input.required = true;
         input.maxLength = 2000;
         input.rows = 3;
+        input.placeholder = "Введите комментарий";
         label.append(input);
         const feedback = document.createElement("p");
         feedback.setAttribute("role", "status");
         const save = document.createElement("button");
         save.type = "submit";
+        save.className = "wmsplus-dialog-primary";
         save.textContent = "Сохранить";
         const cancel = document.createElement("button");
         cancel.type = "button";
@@ -587,13 +595,16 @@
             dialog.remove();
             if (noteDialog === dialog) noteDialog = null;
         });
-        form.append(label, feedback, cancel, save);
+        const actions = document.createElement("div");
+        actions.className = "wmsplus-dialog-actions";
+        actions.append(cancel, save);
+        form.append(label, feedback, actions);
         form.addEventListener("submit", (submit) => {
             submit.preventDefault();
             const value = input.value.trim();
-            if (!value || request?.note || readProduct()?.shk !== active?.shk) return;
+            if (!value || request?.note || request?.reopen || readProduct()?.shk !== active?.shk) return;
             save.disabled = true;
-            loadHistory({ key, text: value, dialog, feedback, save });
+            loadHistory({ note: { key, text: value, dialog, feedback, save } });
         });
         dialog.append(form);
         document.body.append(dialog);
@@ -607,14 +618,94 @@
         historyMenu = null;
     }
 
+    function showHistoryMenu(menu, event, anchorElement) {
+        closeHistoryMenu();
+        closeVerdictMenu(true);
+        document.body.append(menu);
+        const rect = menu.getBoundingClientRect();
+        const anchor = event.detail === 0 && !event.clientX && !event.clientY ? anchorElement.getBoundingClientRect() : null;
+        menu.style.left = Math.max(8, Math.min(innerWidth - rect.width - 8, anchor?.left ?? event.clientX)) + "px";
+        menu.style.top = Math.max(8, Math.min(innerHeight - rect.height - 8, anchor?.bottom ?? event.clientY)) + "px";
+        historyMenu = menu;
+        menu.firstElementChild?.focus({ preventScroll: true });
+    }
+
+    function openReopenDialog() {
+        if (!reopenTargets.length || !active?.verdictAccess) return;
+        const targets = reopenTargets;
+        const shk = active.shk;
+        const dialog = document.createElement("dialog");
+        dialog.className = "wmsplus-note-dialog";
+        const form = document.createElement("form");
+        const heading = document.createElement("h3");
+        heading.textContent = "Переоткрыть задачу?";
+        const summary = document.createElement("p");
+        const select = document.createElement("select");
+        select.setAttribute("aria-label", "Завершённая задача");
+        for (const [index, target] of targets.entries()) {
+            const option = document.createElement("option");
+            option.value = String(index);
+            const date = Date.parse(target.completed_at || target.updated_at);
+            option.textContent = [target.label, target.task_type, Number.isFinite(date) ? timestamp.format(date) : ""]
+                .filter(Boolean).join(" · ");
+            select.append(option);
+        }
+        select.hidden = targets.length === 1;
+        function updateSummary() {
+            const target = targets[Number(select.value)];
+            summary.textContent = target.item_count > 1
+                ? target.label + " · Будет переоткрыта вся задача на " + target.item_count + " ШК."
+                : target.label + " · ШК " + shk;
+        }
+        select.addEventListener("change", updateSummary);
+        updateSummary();
+        const feedback = document.createElement("p");
+        feedback.setAttribute("role", "status");
+        const actions = document.createElement("div");
+        actions.className = "wmsplus-dialog-actions";
+        const save = document.createElement("button");
+        save.type = "submit";
+        save.className = "wmsplus-dialog-primary";
+        save.textContent = "Да, переоткрыть";
+        actions.append(menuButton("Отмена", () => dialog.close()), save);
+        form.append(heading, select, summary, feedback, actions);
+        form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            if (request?.reopen || request?.note || readProduct()?.shk !== shk) return;
+            const target = targets[Number(select.value)];
+            save.disabled = true;
+            loadHistory({ reopen: { taskId: target.task_id, updatedAt: target.updated_at, dialog, feedback, save } });
+        });
+        dialog.addEventListener("close", () => {
+            dialog.remove();
+            if (reopenDialog === dialog) reopenDialog = null;
+        });
+        dialog.append(form);
+        document.body.append(dialog);
+        reopenDialog = dialog;
+        dialog.showModal();
+    }
+
+    taskPill.addEventListener("contextmenu", (event) => {
+        if (!reopenTargets.length || !active?.verdictAccess || request?.note || request?.reopen) return;
+        event.preventDefault();
+        const menu = document.createElement("div");
+        menu.className = "wmsplus-verdict-menu wmsplus-history-menu";
+        menu.setAttribute("role", "group");
+        menu.setAttribute("aria-label", "Действия с задачей");
+        menu.append(menuButton("Переоткрыть задачу", () => {
+            closeHistoryMenu();
+            openReopenDialog();
+        }));
+        showHistoryMenu(menu, event, taskPill);
+    });
+
     document.addEventListener("contextmenu", (event) => {
         const row = event.target.closest?.("app-goods-history tbody > tr");
         if (!enabled || !active?.historyAccess || request?.note || !row || row.parentElement !== readProduct()?.body) return;
         const key = historyRowKey(row);
         if (!key || key.length > 2000) return;
         event.preventDefault();
-        closeHistoryMenu();
-        closeVerdictMenu(true);
         const selection = document.getSelection()?.toString();
         const menu = document.createElement("div");
         menu.className = "wmsplus-verdict-menu wmsplus-history-menu";
@@ -630,13 +721,7 @@
             closeHistoryMenu();
             openNoteDialog(key);
         }));
-        document.body.append(menu);
-        const rect = menu.getBoundingClientRect();
-        const anchor = event.detail === 0 && !event.clientX && !event.clientY ? row.getBoundingClientRect() : null;
-        menu.style.left = Math.max(8, Math.min(innerWidth - rect.width - 8, anchor?.left ?? event.clientX)) + "px";
-        menu.style.top = Math.max(8, Math.min(innerHeight - rect.height - 8, anchor?.bottom ?? event.clientY)) + "px";
-        historyMenu = menu;
-        menu.firstElementChild?.focus({ preventScroll: true });
+        showHistoryMenu(menu, event, row);
     });
 
     function drawRows(body) {
@@ -846,6 +931,7 @@
             verdictBar.hidden = true;
             closeVerdictEditor();
             noteDialog?.close();
+            reopenDialog?.close();
             historyNotes = [];
             clearHistory();
             active = product;
@@ -876,8 +962,8 @@
         request = null;
     }
 
-    function loadHistory(note) {
-        if (!active || (request?.note && !note)) return;
+    function loadHistory({ note, reopen } = {}) {
+        if (!active || request?.note || request?.reopen) return;
         closeRequest();
         const shk = active.shk;
         const requestId = crypto.randomUUID();
@@ -885,10 +971,14 @@
         const includeTaskStatus = active.taskStatusAccess;
         const includeVerdict = active.verdictAccess;
         if (!includeHistory && !includeTaskStatus && !includeVerdict) return;
-        const url = searchPage + "?itemHistory=7#shk=" + shk + "&wmsHistory=" + requestId;
+        const url = searchPage + "?itemHistory=8#shk=" + shk + "&wmsHistory=" + requestId;
         const overlay = globalThis.wmsPlusShowSearchOverlay(url, (frame) => {
             if (request?.requestId === requestId) {
-                frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk, includeHistory, includeTaskStatus, includeVerdict, note: note ? { key: note.key, text: note.text } : undefined }, searchOrigin);
+                frame.contentWindow.postMessage({
+                    type: "wmsplus-history-request", requestId, shk, includeHistory, includeTaskStatus, includeVerdict,
+                    note: note ? { key: note.key, text: note.text } : undefined,
+                    reopen: reopen ? { taskId: reopen.taskId, updatedAt: reopen.updatedAt } : undefined,
+                }, searchOrigin);
             }
         }, {
             id: "wmsplus-extension-history-auth",
@@ -903,15 +993,16 @@
         const timeout = setTimeout(() => {
             if (request?.requestId !== requestId) return;
             closeRequest();
-            if (note) {
-                note.feedback.textContent = "Нет ответа от WMS+.";
-                note.save.disabled = false;
+            const action = note || reopen;
+            if (action) {
+                action.feedback.textContent = "Нет ответа от WMS+.";
+                action.save.disabled = false;
                 return;
             }
             status.textContent = "Не удалось загрузить WMS+. Выключите и включите движение WMS+.";
             updateControls();
         }, 15000);
-        request = { requestId, shk, overlay, timeout, note };
+        request = { requestId, shk, overlay, timeout, note, reopen };
     }
 
     window.addEventListener("message", (event) => {
@@ -959,6 +1050,20 @@
         const message = event.data;
         if (message?.type !== "wmsplus-history-response" || message.requestId !== request.requestId
             || message.shk !== request.shk || message.shk !== readProduct()?.shk) return;
+        if (request.reopen) {
+            const { reopen } = request;
+            closeRequest();
+            if (message.reopened === true) {
+                reopen.dialog.close();
+                showTaskStatus("active");
+                document.dispatchEvent(new Event("wmsplus-taskbook-verdict-saved"));
+                loadHistory();
+            } else {
+                reopen.feedback.textContent = message.reopenError || "Не удалось переоткрыть задачу.";
+                reopen.save.disabled = false;
+            }
+            return;
+        }
         if (request.note) {
             const { note } = request;
             closeRequest();
@@ -981,7 +1086,7 @@
             updateControls();
             return;
         }
-        if (active.taskStatusAccess) showTaskStatus(message.taskStatus);
+        if (active.taskStatusAccess) showTaskStatus(message.taskStatus, message.reopenTargets);
         canAddVerdict = active.verdictAccess && message.canAddVerdict === true;
         verdictBar.hidden = !canAddVerdict && !verdictEditor;
         if (!enabled || !active.historyAccess) {

@@ -16,6 +16,31 @@ globalThis.wmsPlusInstallProductNoShk = function (authFrame, authOrigin) {
     let active;
     let timeout;
     let animationFrame;
+    let detail;
+
+    function closeCard() {
+        if (!detail) return;
+        const { frame, trigger, timeout } = detail;
+        detail = null;
+        clearTimeout(timeout);
+        frame.remove();
+        trigger.focus({ preventScroll: true });
+    }
+
+    function openCard(id, trigger) {
+        const product = readProduct();
+        if (!product || !active || active.key !== product.key) return;
+        closeCard();
+        const frame = document.createElement("iframe");
+        frame.className = "wmsplus-opp-drawer";
+        frame.title = "Карточка товара без ШК";
+        frame.referrerPolicy = "no-referrer";
+        frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
+        frame.src = authOrigin + "/WMSplus/tasks-wms.html?headerMenu=19&drawer=feed&feedItem=" + encodeURIComponent(id);
+        frame.hidden = true;
+        detail = { frame, trigger, key: product.key, timeout: setTimeout(closeCard, 15000) };
+        document.body.append(frame);
+    }
 
     function readProduct() {
         if (!document.body.hasAttribute("data-wmsplus-no-shk-feed-access") || !/^\/goods\/status\/?$/.test(location.pathname)
@@ -38,8 +63,11 @@ globalThis.wmsPlusInstallProductNoShk = function (authFrame, authOrigin) {
     }
 
     function cardFor(row, nm) {
-        const card = document.createElement("article");
+        const card = document.createElement("button");
+        card.type = "button";
+        card.disabled = typeof row.id !== "string" || !/^[0-9a-f-]{36}$/i.test(row.id);
         card.className = "wmsplus-no-shk-match";
+        card.addEventListener("click", () => openCard(row.id, card));
         const exact = row.exact_nm === true && String(row.candidate_nm) === nm;
         if (exact) card.classList.add("is-exact");
 
@@ -55,7 +83,8 @@ globalThis.wmsPlusInstallProductNoShk = function (authFrame, authOrigin) {
             }
         }
 
-        const description = document.createElement("div");
+        const description = document.createElement("span");
+        description.className = "wmsplus-no-shk-description";
         const title = document.createElement("strong");
         title.textContent = row.item_text || row.item_type || "Товар без ШК";
         description.append(title);
@@ -63,7 +92,7 @@ globalThis.wmsPlusInstallProductNoShk = function (authFrame, authOrigin) {
         const date = row.created_at && Number.isFinite(timestamp.getTime()) ? timeFormat.format(timestamp) : "";
         const details = [row.area, date].filter(Boolean).join(" · ");
         if (details) {
-            const meta = document.createElement("div");
+            const meta = document.createElement("span");
             meta.className = "wmsplus-no-shk-meta";
             meta.textContent = details;
             description.append(meta);
@@ -92,6 +121,7 @@ globalThis.wmsPlusInstallProductNoShk = function (authFrame, authOrigin) {
 
     function reconcile() {
         const product = readProduct();
+        if (detail && detail.key !== product?.key) closeCard();
         if (!product) {
             clearTimeout(timeout);
             active = null;
@@ -103,6 +133,7 @@ globalThis.wmsPlusInstallProductNoShk = function (authFrame, authOrigin) {
         clearTimeout(timeout);
         const requestId = crypto.randomUUID();
         active = { key: product.key, requestId };
+        results.scrollLeft = 0;
         results.textContent = "Подбираем товары…";
         authFrame.contentWindow?.postMessage({
             type: "wmsplus-product-no-shk-request", requestId,
@@ -115,6 +146,15 @@ globalThis.wmsPlusInstallProductNoShk = function (authFrame, authOrigin) {
     }
 
     window.addEventListener("message", (event) => {
+        if (event.origin === authOrigin && detail && event.source === detail.frame.contentWindow) {
+            if (event.data?.type === "wmsplus-opp-drawer-closed") closeCard();
+            if (event.data?.type === "wmsplus-opp-menu-state") {
+                clearTimeout(detail.timeout);
+                detail.frame.hidden = false;
+                detail.frame.focus();
+            }
+            return;
+        }
         if (event.origin !== authOrigin || event.source !== authFrame.contentWindow) return;
         const message = event.data;
         const product = readProduct();

@@ -4,12 +4,15 @@
 
     const requestedDrawer = workspace && window.parent !== window ? new URLSearchParams(location.search).get("drawer") : "";
     const drawer = ["taskbook", "notifications", "feed", "shift"].includes(requestedDrawer) ? requestedDrawer : "";
+    const requestedFeedItem = drawer === "feed" ? new URLSearchParams(location.search).get("feedItem") : "";
+    const feedItem = /^[0-9a-f-]{36}$/i.test(requestedFeedItem || "") ? requestedFeedItem : "";
     const requestedShk = workspace && window.parent !== window ? new URLSearchParams(location.search).get("verdictShk") : "";
     const verdictShk = !drawer && /^[0-9]{6,32}$/.test(requestedShk || "") ? requestedShk : "";
     const inlineVerdict = Boolean(verdictShk) && new URLSearchParams(location.search).get("inlineVerdict") === "1";
     const accessCode = workspace ? (drawer && drawer !== "taskbook" ? "wms_ext_" + drawer : "wms_ext_tasks") : "opp_tasks";
     const loginParams = new URLSearchParams({ workspace: "opp", headerMenu: "16" });
     if (drawer) loginParams.set("drawer", drawer);
+    if (feedItem) loginParams.set("feedItem", feedItem);
     if (verdictShk) loginParams.set("verdictShk", verdictShk);
     if (inlineVerdict) loginParams.set("inlineVerdict", "1");
     const loginUrl = workspace ? "search_login.html?" + loginParams + "#wmsPage=opp-workspace" : "search_login.html#wmsPage=opp";
@@ -82,5 +85,5 @@
         caption.textContent = "Не удалось проверить доступ к задачам ОПП. Откройте раздел ещё раз.";
         return null;
     });
-    window.wmsOppEmbed = { ready, signOut, workspace, drawer, verdictShk, inlineVerdict };
+    window.wmsOppEmbed = { ready, signOut, workspace, drawer, feedItem, verdictShk, inlineVerdict };
 })();
