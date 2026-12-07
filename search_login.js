@@ -98,6 +98,22 @@
                 if (event.origin !== corporateOrigin || event.source !== window.parent) return;
                 const message = event.data;
                 if (message?.type === "wmsplus-profile-connect") { connected = true; refresh(); }
+                if (message?.type === "wmsplus-product-no-shk-request" && connected
+                    && typeof message.requestId === "string" && /^[0-9a-f-]{36}$/i.test(message.requestId)
+                    && typeof message.nm === "string" && /^[0-9]{1,16}$/.test(message.nm)
+                    && typeof message.brand === "string" && message.brand.length <= 160
+                    && typeof message.subject === "string" && message.subject.length <= 160) {
+                    try {
+                        const { data, error } = await supabaseClient.rpc("wms_extension_no_shk_candidates", {
+                            p_nm: message.nm, p_brand: message.brand, p_subject: message.subject,
+                        });
+                        report("wmsplus-product-no-shk-response", {
+                            requestId: message.requestId, rows: error ? null : data,
+                        });
+                    } catch {
+                        report("wmsplus-product-no-shk-response", { requestId: message.requestId, rows: null });
+                    }
+                }
                 if (message?.type === "wmsplus-profile-fill") {
                     if (typeof message.id !== "string" || !/^\d{1,20}$/.test(message.id)) return;
                     idInput.value = message.id;

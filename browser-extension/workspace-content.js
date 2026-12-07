@@ -32,13 +32,14 @@
     let headerMount;
     let pendingProfileId;
     const auth = globalThis.wmsPlusShowSearchOverlay(
-        workspaceOrigin + "/WMSplus/search_login.html?workspace=profile&roles=3#wmsPage=corporate-profile",
+        workspaceOrigin + "/WMSplus/search_login.html?workspace=profile&roles=4#wmsPage=corporate-profile",
         () => {
             sendAuth("wmsplus-profile-connect");
             if (pendingProfileId) sendAuth("wmsplus-profile-fill", { id: pendingProfileId });
         },
         { id: "wmsplus-profile-login", hidden: true, keepAlive: true }
     );
+    globalThis.wmsPlusInstallProductNoShk(auth.frame, workspaceOrigin);
 
     function sendAuth(type, data = {}) {
         auth.frame.contentWindow?.postMessage({ type, ...data }, workspaceOrigin);
