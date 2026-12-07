@@ -18,7 +18,7 @@ globalThis.wmsPlusInstallProductNoShk = function (authFrame, authOrigin) {
     let animationFrame;
 
     function readProduct() {
-        if (!document.body.hasAttribute("data-wmsplus-verdict-access") || !/^\/goods\/status\/?$/.test(location.pathname)
+        if (!document.body.hasAttribute("data-wmsplus-no-shk-feed-access") || !/^\/goods\/status\/?$/.test(location.pathname)
             || document.querySelector("mat-sidenav-content[data-wmsplus-workspace-active]")) return null;
         const card = document.querySelector("app-goods-card .goods-info-card");
         const shk = card?.querySelector("app-goods-title")?.textContent.match(/Идентификатор товара\s+(\d+)/)?.[1];
@@ -139,7 +139,7 @@ globalThis.wmsPlusInstallProductNoShk = function (authFrame, authOrigin) {
 
     new MutationObserver(scheduleReconcile).observe(document.body, {
         childList: true, subtree: true, characterData: true, attributes: true,
-        attributeFilter: ["data-wmsplus-verdict-access", "data-wmsplus-workspace-active"],
+        attributeFilter: ["data-wmsplus-no-shk-feed-access", "data-wmsplus-workspace-active"],
     });
     window.navigation?.addEventListener("currententrychange", scheduleReconcile);
     window.addEventListener("popstate", scheduleReconcile);

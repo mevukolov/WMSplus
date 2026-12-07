@@ -32,7 +32,7 @@
     let headerMount;
     let pendingProfileId;
     const auth = globalThis.wmsPlusShowSearchOverlay(
-        workspaceOrigin + "/WMSplus/search_login.html?workspace=profile&roles=4#wmsPage=corporate-profile",
+        workspaceOrigin + "/WMSplus/search_login.html?workspace=profile&roles=5#wmsPage=corporate-profile",
         () => {
             sendAuth("wmsplus-profile-connect");
             if (pendingProfileId) sendAuth("wmsplus-profile-fill", { id: pendingProfileId });
@@ -57,6 +57,7 @@
         document.body.toggleAttribute("data-wmsplus-history-access", access.has("wms_ext_history"));
         document.body.toggleAttribute("data-wmsplus-task-status-access", access.has("wms_ext_task_status"));
         document.body.toggleAttribute("data-wmsplus-verdict-access", canUseTasks);
+        document.body.toggleAttribute("data-wmsplus-no-shk-feed-access", access.has("wms_ext_feed"));
         const canSearch = access.has("wms_ext_search");
         if (reportedAccess !== canSearch) {
             reportedAccess = canSearch;

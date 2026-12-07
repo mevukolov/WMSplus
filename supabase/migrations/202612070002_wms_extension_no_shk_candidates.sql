@@ -18,8 +18,8 @@ language plpgsql stable security definer
 set search_path = ''
 as $$
 begin
-    if not public.wms_has_extension_access('wms_ext_tasks') then
-        raise exception 'Нет доступа к задачам ОПП.' using errcode = '42501';
+    if not public.wms_has_extension_access('wms_ext_feed') then
+        raise exception 'Нет доступа к ленте «Без ШК».' using errcode = '42501';
     end if;
     if p_nm is null or p_nm !~ '^[0-9]{1,16}$'
         or length(coalesce(p_brand, '')) > 160 or length(coalesce(p_subject, '')) > 160 then
