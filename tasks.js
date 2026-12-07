@@ -11594,11 +11594,25 @@
         window.addEventListener("message", (event) => {
             if (event.origin !== "https://wms.wbwh.tech" || event.source !== window.parent) return;
             if (event.data?.type === "wmsplus-verdict-menu-dismiss") closeTaskVerdictPicker();
+            if (event.data?.type === "wmsplus-violation-type-dismiss") closeViolationTypeMenu();
+            if (event.data?.type === "wmsplus-violation-type-select" && state.violationPrompt.pending
+                && $("violationTypeTrigger").getAttribute("aria-expanded") === "true") {
+                const select = $("violationTypeInput");
+                const option = select.options[event.data.index];
+                if (option && option.textContent === event.data.label) {
+                    select.selectedIndex = event.data.index;
+                    updateViolationTypeTrigger();
+                }
+                closeViolationTypeMenu();
+                $("violationTypeTrigger").focus({ preventScroll: true });
+            }
             if (event.data?.type === "wmsplus-violation-culprit" && state.violationPrompt.pending
                 && /^\d{1,20}$/.test(event.data.id)) {
-                $("violationEmployeeInput").value = event.data.id;
-                $("violationEmployeeInput").focus();
-                $("violationEmployeeInput").select();
+                const input = $("violationEmployeeInput");
+                input.value = event.data.id;
+                input.title = typeof event.data.name === "string" ? event.data.name : "";
+                input.classList.add("is-picked");
+                input.focus({ preventScroll: true });
             }
             if (event.data?.type === "wmsplus-verdict-menu-select") {
                 const options = $("taskVerdictPopup")?.querySelectorAll(".task-verdict-option");
@@ -19031,6 +19045,24 @@
         return employeeNumericId(direct && direct.employee_id) || numericEmployeeId(value);
     }
 
+    function updateViolationTypeTrigger() {
+        const select = $("violationTypeInput");
+        const trigger = $("violationTypeTrigger");
+        if (!window.wmsOppEmbed?.inlineVerdict) return;
+        select.hidden = true;
+        trigger.hidden = false;
+        trigger.disabled = !select.options.length;
+        trigger.textContent = select.selectedOptions[0]?.textContent || "Тип нарушения";
+        trigger.title = trigger.textContent;
+    }
+
+    function closeViolationTypeMenu() {
+        const trigger = $("violationTypeTrigger");
+        if (trigger.getAttribute("aria-expanded") !== "true") return;
+        trigger.setAttribute("aria-expanded", "false");
+        window.parent.postMessage({ type: "wmsplus-violation-type-close" }, "https://wms.wbwh.tech");
+    }
+
     function renderViolationModal(preserveInputs) {
         const pending = state.violationPrompt.pending;
         const typeSelect = $("violationTypeInput");
@@ -19052,7 +19084,14 @@
             // type. The first contextual option becomes the safe default.
             if (!typeSelect.value && typeSelect.options.length) typeSelect.selectedIndex = 0;
         }
-        if (employeeList) employeeList.innerHTML = violationEmployeeDatalistHtml();
+        if (window.wmsOppEmbed?.inlineVerdict) {
+            updateViolationTypeTrigger();
+            employeeInput.removeAttribute("list");
+            if (!preserveInputs) {
+                employeeInput.classList.remove("is-picked");
+                employeeInput.removeAttribute("title");
+            }
+        } else if (employeeList) employeeList.innerHTML = violationEmployeeDatalistHtml();
         if (zoneSelect && previousZone) zoneSelect.value = previousZone;
         if (employeeInput) employeeInput.value = previousEmployeeId || violationEmployeeIdFromValue(pending.employeeId);
         if (comment) comment.value = previousComment;
@@ -19061,6 +19100,7 @@
     }
 
     function closeViolationModal() {
+        closeViolationTypeMenu();
         if (window.wmsOppEmbed?.inlineVerdict) window.parent.postMessage({ type: "wmsplus-violation-pick-close" }, "https://wms.wbwh.tech");
         state.violationPrompt.pending = null;
         setFlowModalOpen("violationModal", false);
@@ -25939,12 +25979,38 @@
             // area a one-click correction instead of a form restart.
             renderViolationModal(true);
         });
+        const typeTrigger = $("violationTypeTrigger");
+        typeTrigger.addEventListener("click", () => {
+            if (typeTrigger.getAttribute("aria-expanded") === "true") {
+                closeViolationTypeMenu();
+                return;
+            }
+            const select = $("violationTypeInput");
+            const { left, top } = typeTrigger.getBoundingClientRect();
+            typeTrigger.setAttribute("aria-expanded", "true");
+            window.parent.postMessage({
+                type: "wmsplus-violation-type-open", left, top,
+                labels: [...select.options].map((option) => option.textContent),
+                selected: select.selectedIndex,
+            }, "https://wms.wbwh.tech");
+        });
+        $("violationModal").addEventListener("pointerdown", (event) => {
+            if (!typeTrigger.contains(event.target)) closeViolationTypeMenu();
+        });
+        typeTrigger.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") closeViolationTypeMenu();
+        });
         $("violationEmployeeInput").addEventListener("click", () => {
             if (window.wmsOppEmbed?.inlineVerdict) window.parent.postMessage({ type: "wmsplus-violation-pick" }, "https://wms.wbwh.tech");
         });
         $("violationEmployeeInput").addEventListener("input", (event) => {
             const input = event.currentTarget;
             input.value = String(input.value || "").replace(/\D/g, "");
+            if (window.wmsOppEmbed?.inlineVerdict) {
+                input.classList.remove("is-picked");
+                input.removeAttribute("title");
+                window.parent.postMessage({ type: "wmsplus-violation-pick-close" }, "https://wms.wbwh.tech");
+            }
         });
         $("violationEmployeeInput").addEventListener("keydown", (event) => {
             if (event.key !== "Enter") return;

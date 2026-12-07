@@ -133,9 +133,21 @@ app-goods-history:has(> .wmsplus-history-verdict:not([hidden])) { grid-template-
     color: #4a2bb5;
 }
 
+.wmsplus-history-menu { width: min(226px, calc(100vw - 16px)); }
+.wmsplus-pick-culprit > tr:has(.mat-column-state_employee_id):hover > td,
+tr.wmsplus-culprit-selected > td {
+    background: #e9dcff;
+}
 .wmsplus-pick-culprit > tr:has(.mat-column-state_employee_id):hover > td {
-    background: #fee2e2;
     cursor: crosshair;
+}
+.wmsplus-culprit-pill {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #c91636;
+    color: #fff;
+    font-weight: 700;
 }
 .wmsplus-note-dialog { border: 1px solid #ded5f2; border-radius: 14px; padding: 18px; width: min(440px, 85vw); }
 .wmsplus-note-dialog::backdrop { background: #24203855; }
