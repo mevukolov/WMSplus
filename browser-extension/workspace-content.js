@@ -1,5 +1,5 @@
 (() => {
-    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=15", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
+    const tasksPage = { url: "https://mevukolov.github.io/WMSplus/tasks-wms.html?headerMenu=16", title: "Задачи ОПП", permission: "wms_ext_tasks", group: "WMS+", linkClass: "wmsplus-tasks-link" };
     const workspaceOrigin = new URL(tasksPage.url).origin;
     const rolesPage = {
         url: workspaceOrigin + "/WMSplus/access-manager-wms.html?v=3",
@@ -614,6 +614,11 @@
     });
     window.addEventListener("focus", () => { if (!signingOut) sendAuth("wmsplus-profile-connect"); });
     window.navigation?.addEventListener("currententrychange", scheduleReconcile);
+    document.addEventListener("wmsplus-taskbook-verdict-saved", () => {
+        if (activeDrawer?.action === "taskbook") {
+            activeDrawer.frame.contentWindow?.postMessage({ type: "wmsplus-taskbook-reload" }, workspaceOrigin);
+        }
+    });
     window.addEventListener("popstate", scheduleReconcile);
     window.addEventListener("hashchange", scheduleReconcile);
     new MutationObserver(scheduleReconcile).observe(document.body, { childList: true, characterData: true, subtree: true });

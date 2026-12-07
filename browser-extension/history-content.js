@@ -146,10 +146,25 @@
     });
     window.addEventListener("resize", () => closeVerdictMenu(true));
 
+    function setCulpritPicking(enabled) {
+        readProduct()?.body?.classList.toggle("wmsplus-pick-culprit", enabled);
+    }
+
+    document.addEventListener("click", (event) => {
+        const row = event.target.closest?.(".wmsplus-pick-culprit > tr");
+        const id = row?.querySelector(".mat-column-state_employee_id")?.textContent.trim();
+        if (!verdictEditor || !row || !/^\d{1,20}$/.test(id)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setCulpritPicking(false);
+        verdictEditor.frame.contentWindow?.postMessage({ type: "wmsplus-violation-culprit", id }, searchOrigin);
+    }, true);
+
     function closeVerdictEditor() {
         if (!verdictEditor) return;
         clearTimeout(verdictEditor.timeout);
         closeVerdictMenu();
+        setCulpritPicking(false);
         verdictEditor.frame.remove();
         verdictEditor = null;
         verdictBar.hidden = !canAddVerdict;
@@ -168,7 +183,7 @@
         frame.sandbox.value = "allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
         frame.allow = "clipboard-write";
         frame.hidden = true;
-        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=15&inlineVerdict=1&verdictShk=" + active.shk;
+        frame.src = searchOrigin + "/WMSplus/tasks-wms.html?headerMenu=16&inlineVerdict=1&verdictShk=" + active.shk;
         verdictEditor = { frame, shk: active.shk, timeout: setTimeout(closeVerdictEditor, 20000) };
         verdictButton.disabled = true;
         verdictBar.setAttribute("aria-busy", "true");
@@ -451,6 +466,95 @@
         cell.append(button);
     }
 
+    let historyNotes = [];
+    let noteDialog;
+    const eventRowKeys = new WeakMap();
+
+    function historyRowKey(row) {
+        if (eventRowKeys.has(row)) return eventRowKeys.get(row);
+        if (!row || row.cells.length < 2) return "";
+        const date = row.querySelector(".mat-column-dt");
+        const time = corporateTime(date?.textContent);
+        if (!Number.isFinite(time)) return "";
+        const columns = [...row.cells].filter((cell) => {
+            const column = [...cell.classList].find((name) => name.startsWith("mat-column-"));
+            return column && column !== "mat-column-dt" && !cell.classList.contains("wmsplus-comment");
+        }).map((cell) => cell.textContent.trim().replace(/\s+/g, " ").slice(0, 100));
+        return JSON.stringify(["wms", time, ...columns]);
+    }
+
+    function renderRowNotes(body) {
+        if (!body) return;
+        const header = [...(body.parentElement.tHead?.rows[0]?.cells || [])]
+            .find((cell) => cell.classList.contains("wmsplus-comment") || renamedHeaders.get(cell) === "Комментарий");
+        if (!header) return;
+        const indexed = new Map();
+        for (const note of historyNotes) {
+            if (!indexed.has(note.row_key)) indexed.set(note.row_key, []);
+            indexed.get(note.row_key).push(note);
+        }
+        for (const row of body.rows) {
+            const cell = row.cells[header.cellIndex];
+            if (!cell) continue;
+            const key = historyRowKey(row);
+            const notes = indexed.get(key);
+            const current = cell.querySelector(":scope > .wmsplus-row-note");
+            if (!notes?.length) { current?.remove(); continue; }
+            const signature = notes.map((note) => note.id).join(",");
+            if (current?.dataset.signature === signature) continue;
+            current?.remove();
+            const text = notes.map((note) => [note.author_name || note.author_id, note.note].filter(Boolean).join(" · ")).join("\n");
+            putComment(cell, text, row, false, "");
+            cell.lastElementChild.classList.add("wmsplus-row-note");
+            cell.lastElementChild.dataset.signature = signature;
+        }
+    }
+
+    document.addEventListener("contextmenu", (event) => {
+        const row = event.target.closest?.("app-goods-history tbody > tr");
+        if (!enabled || !active?.historyAccess || request?.note || !row || row.parentElement !== readProduct()?.body) return;
+        const key = historyRowKey(row);
+        if (!key || key.length > 2000) return;
+        event.preventDefault();
+        noteDialog?.remove();
+        const dialog = document.createElement("dialog");
+        dialog.className = "wmsplus-note-dialog";
+        const form = document.createElement("form");
+        const label = document.createElement("label");
+        label.textContent = "Комментарий к строке";
+        const input = document.createElement("textarea");
+        input.required = true;
+        input.maxLength = 2000;
+        input.rows = 3;
+        label.append(input);
+        const feedback = document.createElement("p");
+        feedback.setAttribute("role", "status");
+        const save = document.createElement("button");
+        save.type = "submit";
+        save.textContent = "Сохранить";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.textContent = "Отмена";
+        cancel.addEventListener("click", () => dialog.close());
+        dialog.addEventListener("close", () => {
+            dialog.remove();
+            if (noteDialog === dialog) noteDialog = null;
+        });
+        form.append(label, feedback, cancel, save);
+        form.addEventListener("submit", (submit) => {
+            submit.preventDefault();
+            const value = input.value.trim();
+            if (!value || request?.note || readProduct()?.shk !== active?.shk) return;
+            save.disabled = true;
+            loadHistory({ key, text: value, dialog, feedback, save });
+        });
+        dialog.append(form);
+        document.body.append(dialog);
+        noteDialog = dialog;
+        dialog.showModal();
+        input.focus();
+    });
+
     function drawRows(body) {
         if (!body) return false;
         const viewport = body.closest("wh-scroll-container") || body;
@@ -512,6 +616,7 @@
             row.classList.remove("expandable");
             copyTableScope(firstNativeRow, row);
             row.dataset.wmsplusHistoryEvent = "true";
+            eventRowKeys.set(row, JSON.stringify(["wmsplus", event.sourceAt, label, actorId, comment.slice(0, 120)]));
             if (tone) row.dataset.wmsplusHistoryTone = tone;
             Object.assign(row.style, rowFont);
             if (rowHeight) row.style.height = rowHeight + "px";
@@ -655,6 +760,8 @@
             canAddVerdict = false;
             verdictBar.hidden = true;
             closeVerdictEditor();
+            noteDialog?.close();
+            historyNotes = [];
             clearHistory();
             active = product;
             if (!product) {
@@ -672,6 +779,7 @@
         if (changed) loadHistory();
         if (!enabled || !product.historyAccess) return;
         const inline = drawRows(product.body);
+        if (inline) renderRowNotes(product.body);
         fallback.hidden = inline || !events.length;
         updateControls();
     }
@@ -683,8 +791,8 @@
         request = null;
     }
 
-    function loadHistory() {
-        if (!active) return;
+    function loadHistory(note) {
+        if (!active || (request?.note && !note)) return;
         closeRequest();
         const shk = active.shk;
         const requestId = crypto.randomUUID();
@@ -692,10 +800,10 @@
         const includeTaskStatus = active.taskStatusAccess;
         const includeVerdict = active.verdictAccess;
         if (!includeHistory && !includeTaskStatus && !includeVerdict) return;
-        const url = searchPage + "?itemHistory=6#shk=" + shk + "&wmsHistory=" + requestId;
+        const url = searchPage + "?itemHistory=7#shk=" + shk + "&wmsHistory=" + requestId;
         const overlay = globalThis.wmsPlusShowSearchOverlay(url, (frame) => {
             if (request?.requestId === requestId) {
-                frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk, includeHistory, includeTaskStatus, includeVerdict }, searchOrigin);
+                frame.contentWindow.postMessage({ type: "wmsplus-history-request", requestId, shk, includeHistory, includeTaskStatus, includeVerdict, note: note ? { key: note.key, text: note.text } : undefined }, searchOrigin);
             }
         }, {
             id: "wmsplus-extension-history-auth",
@@ -710,10 +818,15 @@
         const timeout = setTimeout(() => {
             if (request?.requestId !== requestId) return;
             closeRequest();
+            if (note) {
+                note.feedback.textContent = "Нет ответа от WMS+.";
+                note.save.disabled = false;
+                return;
+            }
             status.textContent = "Не удалось загрузить WMS+. Выключите и включите движение WMS+.";
             updateControls();
         }, 15000);
-        request = { requestId, shk, overlay, timeout };
+        request = { requestId, shk, overlay, timeout, note };
     }
 
     window.addEventListener("message", (event) => {
@@ -737,7 +850,12 @@
                 }
             } else if (event.data?.type === "wmsplus-native-verdict-closed") {
                 closeVerdictEditor();
+            } else if (event.data?.type === "wmsplus-violation-pick") {
+                setCulpritPicking(true);
+            } else if (event.data?.type === "wmsplus-violation-pick-close") {
+                setCulpritPicking(false);
             } else if (event.data?.type === "wmsplus-native-verdict-saved") {
+                document.dispatchEvent(new Event("wmsplus-taskbook-verdict-saved"));
                 loadHistory();
             }
             return;
@@ -751,6 +869,20 @@
         const message = event.data;
         if (message?.type !== "wmsplus-history-response" || message.requestId !== request.requestId
             || message.shk !== request.shk || message.shk !== readProduct()?.shk) return;
+        if (request.note) {
+            const { note } = request;
+            closeRequest();
+            if (Array.isArray(message.notes)) {
+                historyNotes = message.notes;
+                note.dialog.close();
+                scheduleReconcile();
+            } else {
+                note.feedback.textContent = message.noteError || "Не удалось сохранить комментарий.";
+                note.save.disabled = false;
+            }
+            return;
+        }
+        if (Array.isArray(message.notes)) historyNotes = message.notes;
         if (message.status === "sign_in") {
             if (!enabled || !active.historyAccess) { closeRequest(); return; }
             clearTimeout(request.timeout);
@@ -778,6 +910,7 @@
             .filter((entry) => typeof entry?.at === "string" && typeof entry.label === "string" && entry.label.length <= 160)
             .map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail, other_shk, media, media2 }) => ({
                 at: Date.parse(at),
+                sourceAt: at,
                 label,
                 actorId: typeof actor_id === "string" && /^\d{1,32}$/.test(actor_id) ? actor_id : "",
                 actorName: historyActorName(actor_name),

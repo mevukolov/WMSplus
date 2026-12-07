@@ -11459,8 +11459,9 @@
             }
         }
 
+        let reloadPending = false;
         async function load() {
-            if (list.getAttribute("aria-busy") === "true") return;
+            if (list.getAttribute("aria-busy") === "true") { reloadPending = true; return; }
             list.setAttribute("aria-busy", "true");
             if (!queues) list.innerHTML = mobileCurveLoaderHtml("Загружаем задачи…", "wmsTaskbookLoader");
             try {
@@ -11514,6 +11515,7 @@
                 console.warn("taskbook load failed:", error);
             } finally {
                 list.removeAttribute("aria-busy");
+                if (reloadPending) { reloadPending = false; void load(); }
             }
         }
 
@@ -11549,7 +11551,9 @@
             modeBar.append(button);
         }
         window.addEventListener("message", (event) => {
-            if (event.origin !== corporateOrigin || event.source !== window.parent || event.data?.type !== "wmsplus-taskbook-current-shk") return;
+            if (event.origin !== corporateOrigin || event.source !== window.parent) return;
+            if (event.data?.type === "wmsplus-taskbook-reload") { void load(); return; }
+            if (event.data?.type !== "wmsplus-taskbook-current-shk") return;
             activeShk = event.data.shk;
             highlightCurrentShk();
         });
@@ -11590,6 +11594,12 @@
         window.addEventListener("message", (event) => {
             if (event.origin !== "https://wms.wbwh.tech" || event.source !== window.parent) return;
             if (event.data?.type === "wmsplus-verdict-menu-dismiss") closeTaskVerdictPicker();
+            if (event.data?.type === "wmsplus-violation-culprit" && state.violationPrompt.pending
+                && /^\d{1,20}$/.test(event.data.id)) {
+                $("violationEmployeeInput").value = event.data.id;
+                $("violationEmployeeInput").focus();
+                $("violationEmployeeInput").select();
+            }
             if (event.data?.type === "wmsplus-verdict-menu-select") {
                 const options = $("taskVerdictPopup")?.querySelectorAll(".task-verdict-option");
                 const option = Number.isInteger(event.data.index) && options?.[event.data.index];
@@ -19051,6 +19061,7 @@
     }
 
     function closeViolationModal() {
+        if (window.wmsOppEmbed?.inlineVerdict) window.parent.postMessage({ type: "wmsplus-violation-pick-close" }, "https://wms.wbwh.tech");
         state.violationPrompt.pending = null;
         setFlowModalOpen("violationModal", false);
     }
@@ -25927,6 +25938,9 @@
             // comment intact. This makes changing an accidentally selected
             // area a one-click correction instead of a form restart.
             renderViolationModal(true);
+        });
+        $("violationEmployeeInput").addEventListener("click", () => {
+            if (window.wmsOppEmbed?.inlineVerdict) window.parent.postMessage({ type: "wmsplus-violation-pick" }, "https://wms.wbwh.tech");
         });
         $("violationEmployeeInput").addEventListener("input", (event) => {
             const input = event.currentTarget;

@@ -39,7 +39,7 @@
             }
             localStorage.removeItem("user");
         }
-        const mode = embeddedHistory ? "?itemHistory=6"
+        const mode = embeddedHistory ? "?itemHistory=7"
             : extensionSearch ? "?extensionSearch=1" : extensionHistory ? "?extensionHistory=1" : "";
         window.location.replace("search_login.html" + mode + linkedFragment);
         return null;
@@ -68,10 +68,18 @@
                     respond({ status: "unavailable" });
                     return;
                 }
-                const [history, task, verdict] = await Promise.allSettled([
+                if (request.note) {
+                    const { data: notes, error } = await supabaseClient.rpc("wms_extension_history_notes", {
+                        p_shk: linkedShk, p_row_key: request.note.key, p_comment: request.note.text,
+                    });
+                    respond(error ? { noteError: error.message } : { notes });
+                    return;
+                }
+                const [history, task, verdict, rowNotes] = await Promise.allSettled([
                     request.includeHistory === false ? { data: [] } : supabaseClient.rpc("wms_extension_item_history", { p_shk: linkedShk }),
                     request.includeTaskStatus === false ? { data: null } : supabaseClient.rpc("wms_embedded_item_task_status", { p_shk: linkedShk }),
                     request.includeVerdict === true ? supabaseClient.rpc("wms_native_item_verdict_targets", { p_shk: linkedShk }) : { data: [] },
+                    request.includeHistory !== false ? supabaseClient.rpc("wms_extension_history_notes", { p_shk: linkedShk }) : { data: [] },
                 ]);
                 const canAddVerdict = verdict.status === "fulfilled" && !verdict.value.error
                     && Array.isArray(verdict.value.data) && verdict.value.data.length > 0;
@@ -84,6 +92,7 @@
                 respond({
                     taskStatus,
                     canAddVerdict,
+                    notes: rowNotes.status === "fulfilled" ? rowNotes.value.data : undefined,
                     events: data.map(({ at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail, other_shk, media, media2 }) => ({
                         at, label, actor_id, actor_name, comment, warehouse, incident_type, request_detail, other_shk, media, media2,
                     })),

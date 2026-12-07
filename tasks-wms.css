@@ -221,3 +221,13 @@ html.wms-taskbook-page #actualizeTasksModal .actualize-drawer { width: 100%; max
 .wms-taskbook-home .wms-taskbook-row.is-empty small { color: inherit; }
 .wms-taskbook-tabs button.is-empty { color: #a7b0be; }
 .wms-taskbook-tabs button.is-empty[aria-pressed="true"] { background: #eae2ff; }
+
+.wms-native-verdict-inline #violationModal .tasks-flow-card {
+    width: 100%; max-width: none; padding: 8px; box-sizing: border-box;
+}
+.wms-native-verdict-inline #violationModal .violation-form {
+    display: flex; flex-wrap: wrap; align-items: end; gap: 8px;
+}
+.wms-native-verdict-inline #violationModal .violation-form-field { flex: 1 1 140px; min-width: 0; }
+.wms-native-verdict-inline #violationModal .violation-form-field textarea { min-height: 48px; }
+.wms-native-verdict-inline #violationModalStatus:empty { display: none; }
