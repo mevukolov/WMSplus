@@ -1,0 +1,139 @@
+create or replace function public.wms_ko_review_apply(
+    p_id uuid, p_expected_updated_at timestamptz, p_action text, p_fields jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql security definer
+set search_path = ''
+as $$
+declare
+    v_actor text := public.wms_ko_actor_employee_id();
+    v_request public.wms_mobile_separation_requests%rowtype;
+    v_review public.wms_ko_request_reviews%rowtype;
+    v_now timestamptz;
+    v_status text;
+    v_shk text;
+    v_comment text := nullif(regexp_replace(p_fields->>'comment', '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+    v_url text := nullif(btrim(p_fields->>'url'), '');
+    v_liable text := nullif(btrim(p_fields->>'liable_employee_id'), '');
+    v_public_comment text;
+    v_event jsonb;
+begin
+    if v_actor is null then
+        raise exception 'Нет доступа к задачам ОПП.' using errcode = '42501';
+    end if;
+
+    select * into v_request from public.wms_mobile_separation_requests
+    where id = p_id for update;
+    if not found then
+        raise exception 'Заявка не найдена.';
+    end if;
+    if v_request.updated_at is distinct from p_expected_updated_at then
+        raise exception 'Заявка уже изменилась. Откройте её заново.' using errcode = '40001';
+    end if;
+
+    select * into v_review from public.wms_ko_request_reviews where request_id = p_id;
+    v_now := clock_timestamp();
+    v_status := v_request.status;
+    v_shk := v_request.shk;
+    v_public_comment := v_request.review_comment;
+    v_review.history := coalesce(v_review.history, '[]'::jsonb);
+
+    if p_action in ('set_shk', 'no_separation') and v_status in ('Новая', 'Новое', 'В работе') and v_shk is null then
+        if p_action = 'no_separation' then
+            v_status := 'Отклонено';
+            v_public_comment := 'Нет разделения ответственности по указанным параметрам';
+            v_review.verdict := 'Нет разделения';
+            v_event := jsonb_build_object('label', v_review.verdict, 'comment', v_public_comment);
+        else
+            v_shk := coalesce(btrim(p_fields->>'shk'), '');
+            if v_shk !~ '^[0-9]{1,32}$' then
+                raise exception 'Укажите ШК цифрами.';
+            end if;
+            v_review.writeoff_type := nullif(regexp_replace(p_fields->>'writeoff_type', '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+            v_review.defect_type := nullif(regexp_replace(p_fields->>'defect_type', '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+            if v_review.writeoff_type is null or v_review.defect_type is null then
+                raise exception 'Укажите тип списания и тип дефекта.';
+            end if;
+            v_status := 'ШК получен';
+            v_event := jsonb_build_object('label', 'ШК получен', 'shk', v_shk,
+                'writeoff_type', v_review.writeoff_type, 'defect_type', v_review.defect_type);
+        end if;
+    elsif p_action = 'recount_sent' and v_status = 'Требуется перенос' then
+        if v_actor <> '1034305' then
+            raise exception 'Отправить на пересчёт может только сотрудник 1034305.' using errcode = '42501';
+        end if;
+        v_status := 'Отправлено на снятие';
+        v_event := jsonb_build_object('label', 'Отправлено на пересчет');
+    elsif p_action = 'reject_transfer' and v_status = 'Требуется перенос' then
+        if v_actor <> '1034305' then
+            raise exception 'Отклонить перенос может только сотрудник 1034305.' using errcode = '42501';
+        end if;
+        if v_comment is null then
+            raise exception 'Укажите причину отклонения.';
+        end if;
+        v_status := 'Отклонено';
+        v_public_comment := v_comment;
+        v_review.verdict := v_status;
+        v_review.reopen_after := null;
+        v_review.reopened_at := null;
+        v_event := jsonb_build_object('label', v_status, 'comment', v_comment);
+    elsif p_action = 'reopen' and v_status = 'ШК получен' and v_review.reopen_after > v_now then
+        v_review.reopen_after := null;
+        v_review.reopened_at := v_now;
+        v_review.verdict := null;
+        v_event := jsonb_build_object('label', 'Заявка переоткрыта');
+    elsif p_action in ('reject', 'send_request', 'request_transfer') and v_status = 'ШК получен'
+          and v_shk is not null and (v_review.reopen_after is null or v_review.reopen_after <= v_now) then
+        if v_review.reopen_after is not null then
+            v_review.history := v_review.history || jsonb_build_array(jsonb_build_object(
+                'label', 'Заявка переоткрыта автоматически', 'at', v_review.reopen_after
+            ));
+        end if;
+        v_review.reopen_after := null;
+        v_review.reopened_at := null;
+        if p_action = 'reject' then
+            if v_comment is null then
+                raise exception 'Укажите, в чём ошибка исполнителя.';
+            end if;
+            v_status := 'Отклонено';
+            v_public_comment := v_comment;
+            v_review.verdict := 'Вина исполнителя';
+            v_event := jsonb_build_object('label', v_review.verdict, 'comment', v_comment);
+        else
+            if v_url is null or v_url !~* '^https?://[[:alnum:]][^[:space:][:cntrl:]]*$' then
+                raise exception 'Укажите ссылку, начинающуюся с http:// или https://.';
+            end if;
+            if p_action = 'send_request' then
+                v_review.verdict := 'Отправлен запрос';
+                v_review.reopen_after := v_now + interval '48 hours';
+                v_event := jsonb_build_object('label', v_review.verdict, 'url', v_url,
+                    'comment', v_comment, 'reopen_after', v_review.reopen_after);
+            else
+                if v_comment is null or v_liable is null or v_liable !~ '^[0-9]{1,32}$' then
+                    raise exception 'Укажите комментарий и числовой ID виновного.';
+                end if;
+                v_status := 'Требуется перенос';
+                v_review.verdict := v_status;
+                v_event := jsonb_build_object('label', v_status, 'url', v_url,
+                    'comment', v_comment, 'liable_employee_id', v_liable);
+            end if;
+        end if;
+    else
+        raise exception 'Действие недоступно для текущего статуса заявки.';
+    end if;
+
+    update public.wms_mobile_separation_requests
+    set status = v_status, shk = v_shk, review_comment = v_public_comment, updated_at = v_now
+    where id = p_id;
+
+    insert into public.wms_ko_request_reviews
+        (request_id, verdict, reopen_after, reopened_at, writeoff_type, defect_type, history)
+    values (p_id, v_review.verdict, v_review.reopen_after, v_review.reopened_at, v_review.writeoff_type, v_review.defect_type,
+            v_review.history || jsonb_build_array(v_event || jsonb_build_object('at', v_now, 'employee_id', v_actor)))
+    on conflict (request_id) do update
+    set verdict = excluded.verdict, reopen_after = excluded.reopen_after, reopened_at = excluded.reopened_at,
+        writeoff_type = excluded.writeoff_type, defect_type = excluded.defect_type, history = excluded.history;
+
+    return public.wms_ko_review_detail(p_id);
+end;
+$$;

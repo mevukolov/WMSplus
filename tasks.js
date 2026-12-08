@@ -570,7 +570,7 @@
         "Отправлен запрос": "send_request",
         "Требуется перенос": "request_transfer",
     };
-    const KO_VERDICT_TONES = { "Вина исполнителя": "red", "Нет разделения": "red", "Требуется перенос": "yellow", "Отправлено на пересчет": "green" };
+    const KO_VERDICT_TONES = { "Вина исполнителя": "red", "Нет разделения": "red", "Отклонено": "red", "Требуется перенос": "yellow", "Отправлено на пересчет": "green" };
     // Стартовые привязки для миграции и старого клиента. Рабочий источник
     // после миграции — wms_violation_types.zones, который редактируется во
     // вкладке «Нарушения» Маршрутизатора.
@@ -10512,8 +10512,13 @@
                 + message;
         }
         if (status === "Требуется перенос" && row.can_send_recount) {
-            return "<form class='task-form ko-task-form' data-ko-action='recount_sent'>"
-                + "<button class='btn btn-rect' type='submit'>Отправлено на пересчет</button>" + message;
+            return "<form class='task-form ko-task-form' data-ko-action='reject_transfer'>"
+                + "<div class='ko-transfer-actions'><button class='btn btn-rect' type='button' data-ko-recount-sent>Отправлено на пересчет</button>"
+                + "<button class='btn btn-outline btn-danger' type='button' data-ko-reject-transfer aria-controls='koTransferRejection' aria-expanded='false'>Отклонён</button></div>"
+                + "<div id='koTransferRejection' class='ko-transfer-fields' hidden>"
+                + "<div class='task-compose-field'><label for='koComment'>Причина отклонения</label>"
+                + "<textarea class='task-compose-input' rows='1' id='koComment' name='comment' required disabled></textarea></div>"
+                + submit("Сохранить отклонение") + "</div>" + message;
         }
         if (status === "Не начато" || status === "Переоткрыто") {
             return "<form class='task-form task-compose ko-task-form' data-ko-action='verdict'>"
@@ -10548,9 +10553,10 @@
 
     function updateKoActionForm(form) {
         const button = form.querySelector(".task-compose-send");
-        const noSeparation = form.querySelector("[data-ko-no-separation]");
         const saving = Boolean(form.dataset.saving);
-        if (noSeparation) noSeparation.disabled = saving;
+        form.querySelectorAll("[data-ko-no-separation], [data-ko-recount-sent], [data-ko-reject-transfer]").forEach((action) => {
+            action.disabled = saving;
+        });
         if (!button) return;
         if (saving) {
             button.disabled = true;
@@ -10559,7 +10565,7 @@
         const verdict = $("taskVerdictInput")?.value;
         const requiredTextValid = ["comment", "writeoff_type", "defect_type"].every((name) => {
             const field = form.elements.namedItem(name);
-            return !field?.required || Boolean(field.value.trim());
+            return !field?.required || (!field.disabled && Boolean(field.value.trim()));
         });
         const url = form.elements.namedItem("url");
         const ready = form.checkValidity() && (form.dataset.koAction !== "verdict" || Boolean(KO_VERDICT_ACTIONS[verdict]))
@@ -10608,6 +10614,18 @@
         const statusNode = form.querySelector("[role='status']");
         const noSeparation = form.querySelector("[data-ko-no-separation]");
         noSeparation?.addEventListener("click", () => void applyKoAction(row, "no_separation", {}, noSeparation, statusNode));
+        const recount = form.querySelector("[data-ko-recount-sent]");
+        recount?.addEventListener("click", () => void applyKoAction(row, "recount_sent", {}, recount, statusNode));
+        const rejectTransfer = form.querySelector("[data-ko-reject-transfer]");
+        rejectTransfer?.addEventListener("click", () => {
+            const fields = $("koTransferRejection");
+            const comment = form.elements.namedItem("comment");
+            fields.hidden = !fields.hidden;
+            comment.disabled = fields.hidden;
+            rejectTransfer.setAttribute("aria-expanded", String(!fields.hidden));
+            updateKoActionForm(form);
+            if (!fields.hidden) comment.focus();
+        });
         form.addEventListener("input", (event) => {
             if (event.target.id === "koComment") autoGrowTextarea(event.target);
             updateKoActionForm(form);
