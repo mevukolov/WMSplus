@@ -80,6 +80,8 @@
     ].map((item) => normalizeForMatch(item)));
     const SUPERSET_CACHE_TABLE = "wms_superset_cache";
     const SUPERSET_CACHE_CHUNK_SIZE = 500;
+    const ACTUALIZATION_CACHE_BATCH_SIZE = 100;
+    const ACTUALIZATION_CORRECTION_BATCH_SIZE = 10;
     // Предсписок items need reading tare/history before deciding, so the
     // "fast" bar sits well above quick-no-shk's photo-check threshold.
     const PRESPISOK_STREAK_THRESHOLD_MS = 25000;
@@ -5966,6 +5968,7 @@
         run.candidates = [];
         run.statusCorrections = [];
         run.statusCorrectionResult = null;
+        run.supersetCacheOffset = 0;
         run.stats = null;
         $("applyActualizationRouting").hidden = true;
         $("actualizeResults").innerHTML = "";
@@ -6012,15 +6015,20 @@
         const status = $("actualizeRoutingStatus");
         status.textContent = "Обновляю Superset и маршруты…";
         renderActualizationRoutingControls();
+        let stage = "запись данных Superset";
         try {
-            await pushSupersetRowsToCache(run.rows);
+            await pushSupersetRowsToCache(run);
+            stage = "исправление статусов и маршрутов";
             const corrections = run.statusCorrections || [];
-            const result = run.statusCorrectionResult ||= { corrected: 0, rerouted: 0 };
-            for (const chunk of chunkArray(corrections, 60)) {
-                const { data, error } = await supabaseDb().rpc("wms_correct_superset_task_statuses", { p_rows: chunk });
-                if (error) throw error;
-                result.corrected += Number(data?.corrected) || 0;
-                result.rerouted += Number(data?.rerouted) || 0;
+            const result = run.statusCorrectionResult ||= { corrected: 0, rerouted: 0, processed: 0 };
+            for (const chunk of chunkArray(corrections.slice(result.processed), ACTUALIZATION_CORRECTION_BATCH_SIZE)) {
+                await writeActualizationBatch(chunk, async (batch) => {
+                    const { data, error } = await supabaseDb().rpc("wms_correct_superset_task_statuses", { p_rows: batch });
+                    if (error) throw error;
+                    result.corrected += Number(data?.corrected) || 0;
+                    result.rerouted += Number(data?.rerouted) || 0;
+                    result.processed += batch.length;
+                });
             }
             run.routingApplied = true;
             if (state.actualize === run) {
@@ -6037,7 +6045,7 @@
             await loadReviewTasks();
             return true;
         } catch (error) {
-            if (state.actualize === run) status.textContent = (run.routingApplied ? "Данные Superset сохранены. Ошибка обновления: " : "Не удалось завершить обновление Superset и статусов: ") + (error?.message || String(error));
+            if (state.actualize === run) status.textContent = (run.routingApplied ? "Данные Superset сохранены. Ошибка обновления: " : "Не удалось завершить актуализацию (" + stage + "): ") + (error?.message || String(error));
             return false;
         } finally {
             run.routingPending = false;
@@ -6611,10 +6619,21 @@
         }
     }
 
-    async function pushSupersetRowsToCache(rows) {
+    async function writeActualizationBatch(batch, write) {
+        try {
+            await write(batch);
+        } catch (error) {
+            if (batch.length <= 1 || !isRetryableSaveTimeout(error)) throw error;
+            const middle = Math.floor(batch.length / 2);
+            await writeActualizationBatch(batch.slice(0, middle), write);
+            await writeActualizationBatch(batch.slice(middle), write);
+        }
+    }
+
+    async function pushSupersetRowsToCache(run) {
         const db = supabaseDb();
-        if (!db) return;
-        const latest = Array.from(latestSupersetByShk(rows || []).values());
+        if (!db) throw new Error("Supabase SDK не загрузился.");
+        const latest = Array.from(latestSupersetByShk(run.rows).values());
         if (!latest.length) return;
         const now = new Date().toISOString();
         const payloads = latest.map((row) => ({
@@ -6631,9 +6650,12 @@
             price: row.price || null,
             updated_at: now,
         }));
-        for (const chunk of chunkArray(payloads, SUPERSET_CACHE_CHUNK_SIZE)) {
-            const { error } = await db.from(SUPERSET_CACHE_TABLE).upsert(chunk, { onConflict: "wh_id,shk" });
-            if (error) throw error;
+        for (const chunk of chunkArray(payloads.slice(run.supersetCacheOffset), ACTUALIZATION_CACHE_BATCH_SIZE)) {
+            await writeActualizationBatch(chunk, async (batch) => {
+                const { error } = await db.from(SUPERSET_CACHE_TABLE).upsert(batch, { onConflict: "wh_id,shk" });
+                if (error) throw error;
+                run.supersetCacheOffset += batch.length;
+            });
         }
     }
 
