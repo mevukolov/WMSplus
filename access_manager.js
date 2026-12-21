@@ -25,6 +25,7 @@
         { code: "mobile_inventory", name: "Инвентаризация", note: "Проверка коробов «Без ШК» по полкам" },
         { code: "mobile_violations", name: "Нарушения", note: "Список нарушителей, закрепления и беседы" },
         { code: "mobile_separations", name: "Разделения", note: "Заявки на проверку разделений и списаний" },
+        { code: "mobile_oprr", name: "ОПРР", note: "Меню ОПРР и статистика движения ТС" },
         { code: "mobile_passes", name: "Печать пропусков", note: "Раздел печати пропусков" },
     ];
     const EDGE_FUNCTION_URL = "https://bgphllmzmlwurfnbagho.supabase.co/functions/v1/admin-manage-employee";
