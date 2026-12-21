@@ -1,5 +1,6 @@
 /**
  * Import the movement log from a private, standalone Apps Script project.
+ * Use google_apps_script_oprr_movement_manifest.json as appsscript.json.
  * Set OPRR_MOVEMENT_INGEST_SECRET in the project's Script Properties.
  * Run installOprrMovementSync once to authorize, sync, and schedule it.
  */
@@ -29,10 +30,11 @@ function syncOprrMovement() {
     if (!secret) throw new Error('OPRR_MOVEMENT_INGEST_SECRET is missing from Script Properties');
 
     const readAt = new Date();
-    const spreadsheet = SpreadsheetApp.openById(OPRR_SPREADSHEET_ID);
-    const sheet = spreadsheet.getSheetByName(OPRR_SHEET);
-    if (!sheet || !sheet.getLastRow()) throw new Error('Movement sheet or header is missing');
-    const display = sheet.getRange(1, 1, sheet.getLastRow(), 12).getDisplayValues();
+    const source = Sheets.Spreadsheets.Values.get(OPRR_SPREADSHEET_ID, "'" + OPRR_SHEET + "'!A:L", {
+      valueRenderOption: 'FORMATTED_VALUE',
+    });
+    const display = (source.values || []).map(row =>
+      Array.from({ length: 12 }, (_, col) => String(row[col] ?? '')));
     const rows = oprrMovementRows_(display, Utilities.formatDate(readAt, OPRR_TIME_ZONE, 'yyyy-MM-dd'));
     const response = UrlFetchApp.fetch(OPRR_INGEST_URL, {
       method: 'post',
@@ -56,6 +58,7 @@ function syncOprrMovement() {
 }
 
 function oprrMovementRows_(display, today) {
+  if (!display.length) throw new Error('Movement sheet or header is missing');
   const header = display[0].map(value => value.trim().replace(/\s+/g, ' ').toLowerCase());
   if (header[3] !== 'номер' || header[4] !== 'факт прибытия' ||
       header[5] !== 'убытие' || header[8] !== 'перевозчик') {
