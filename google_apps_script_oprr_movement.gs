@@ -66,15 +66,20 @@ function oprrMovementRows_(display, today) {
   }
   const from = new Date(Date.parse(today + 'T00:00:00Z') - 29 * 86400000).toISOString().slice(0, 10);
   const rows = [];
-  display.slice(1).forEach((cells, index) => {
-    if (!cells[3].trim()) return;
+  let undatedRows = 0;
+  for (const cells of display.slice(1)) {
+    if (!cells[3].trim()) continue;
     const date = oprrMovementDate_(cells[0]);
-    if (!date) throw new Error('Invalid date in movement row ' + (index + 2));
-    if (date < from || date > today) return;
+    if (!date) {
+      undatedRows++;
+      continue;
+    }
+    if (date < from || date > today) continue;
     const row = { movement_date: date };
     OPRR_FIELDS.forEach((field, col) => { row[field] = cells[col + 1].trim(); });
     rows.push(row);
-  });
+  }
+  if (undatedRows) console.warn('OPRR movement rows skipped without a valid date: ' + undatedRows);
   return rows;
 }
 
