@@ -1,4 +1,4 @@
-// Sends Web Push for notifications created by the database trigger.  This
+// Sends Web Push for notifications created by the database. This
 // endpoint is intentionally not a user endpoint: only Postgres pg_net may
 // call it with the shared secret stored in Supabase Vault.
 
@@ -33,14 +33,18 @@ Deno.serve(async (request) => {
     return json(503, { ok: false, error: "Web Push is not configured." });
   }
 
-  const body = await request.json().catch(() => null) as { violation_id?: unknown } | null;
+  const body = await request.json().catch(() => null) as { violation_id?: unknown; oprr_incident_id?: unknown } | null;
   const violationId = String(body?.violation_id || "").trim();
-  if (!/^[0-9a-f-]{36}$/i.test(violationId)) return json(400, { ok: false, error: "Invalid violation id." });
+  const incidentId = String(body?.oprr_incident_id || "").trim();
+  const sourceId = incidentId || violationId;
+  if ((violationId && incidentId) || !/^[0-9a-f-]{36}$/i.test(sourceId)) {
+    return json(400, { ok: false, error: "Invalid notification source." });
+  }
 
   const { data: notifications, error: notificationsError } = await adminClient
     .from("wms_mobile_notifications")
     .select("id,auth_uid,title,body")
-    .eq("violation_id", violationId)
+    .eq(incidentId ? "oprr_incident_id" : "violation_id", sourceId)
     .is("pushed_at", null);
   if (notificationsError) return json(500, { ok: false, error: "Notification lookup failed." });
   if (!notifications?.length) return json(200, { ok: true, delivered: 0 });
@@ -48,6 +52,16 @@ Deno.serve(async (request) => {
   webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
   let delivered = 0;
   for (const notification of notifications) {
+    if (incidentId) {
+      const [preference, profile] = await Promise.all([
+        adminClient.from("wms_oprr_incident_preferences").select("auth_uid")
+          .eq("auth_uid", notification.auth_uid).maybeSingle(),
+        adminClient.from("users").select("id").eq("auth_uid", notification.auth_uid)
+          .contains("accesses", ["mobile_app", "mobile_oprr"]).limit(1).maybeSingle(),
+      ]);
+      if (preference.error || profile.error || !preference.data || !profile.data) continue;
+    }
+
     const { data: subscriptions, error: subscriptionsError } = await adminClient
       .from("wms_web_push_subscriptions")
       .select("id,endpoint,p256dh,auth")
@@ -58,7 +72,7 @@ Deno.serve(async (request) => {
       title: notification.title,
       body: notification.body,
       url: "/#notifications",
-      tag: "wmsplus-violation-" + violationId,
+      tag: (incidentId ? "wmsplus-oprr-" : "wmsplus-violation-") + sourceId,
     });
     const results = await Promise.allSettled(subscriptions.map(async (subscription) => {
       try {

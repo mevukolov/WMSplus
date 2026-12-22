@@ -67,5 +67,9 @@ Deno.serve(async (request) => {
     console.error("OPRR movement snapshot failed", error.code);
     return Response.json({ error: "snapshot_rejected" }, { status: 500 });
   }
+  const { error: incidentError } = await supabase.rpc("wms_queue_oprr_incident_notifications", {
+    p_source_read_at: readAt.toISOString(),
+  });
+  if (incidentError) console.error("OPRR incident notification queue failed", incidentError.code);
   return Response.json({ ok: true, rows: rows.length });
 });
