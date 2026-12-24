@@ -2117,10 +2117,7 @@
         return unitsCoveredForDay(units, isoDate);
     }
 
-    // Журнал wms_upload_coverage_log -- заполняется в logUploadCoverage() при
-    // каждом сохранении выгрузки, по показанному оператору окну, а не по
-    // фактическому появлению строк в файле (см. миграцию 202610200001,
-    // пересобрана на статусный ключ миграцией 202610200006).
+    // Журнал wms_upload_coverage_log заполняется после сохранения выгрузки.
     async function ensureCoverageLogLoaded(force) {
         if (state.coverageLog.loaded && !force) return state.coverageLog.dates;
         const db = supabaseDb();
@@ -2159,25 +2156,30 @@
         return state.coverageLog.dates;
     }
 
-    // window.end считается по самому МЯГКОМУ (ближе к нулю) активному
-    // правилу формата -- для единиц с более глубоким offset эта дата ещё
-    // не дозрела, и писать по ней "проверено" было бы ложью (ровно баг,
-    // из-за которого 22-е число помечалось закрытым для SPS/WMI/SMS и
-    // т.п. с offset -2/-5, хотя ни одна их строка физически не могла
-    // пройти фильтр зрелости в этот день). Тот же потолок, что и в
-    // unitsCoveredForDay -- дата СТАРШЕ потолка своей единицы просто не
-    // попадает в запись, а не "экзампт=true" как при чтении (там это
-    // нормально, здесь это означало бы задним числом закрыть непроверенное).
-    function uploadCoverageEntries(module) {
+    function packagingSourceDates(fileName, rows) {
+        const validDate = (date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && addDays(date, 0) === date;
+        const period = normalizeText(fileName).match(/(?:^|\s)Дата\s*-\s*(\d{4}-\d{2}-\d{2})(?:\s+-\s+(\d{4}-\d{2}-\d{2}))?(?:\s*\(\d+\))?\.(?:xlsx|xls|csv)$/iu);
+        const start = period?.[1] || "";
+        const end = period?.[2] || start;
+        const rowDates = Array.from(new Set((rows || []).map((row) => parseDateTime(row.last_movement).date).filter(validDate))).sort();
+        if (validDate(start) && validDate(end) && start <= end && rowDates.every((date) => date >= start && date <= end)) {
+            return datesBetween(start, end);
+        }
+        // A renamed report cannot prove that a day without rows was requested.
+        return rowDates;
+    }
+
+    function uploadCoverageEntries(module, businessDate, meta) {
         const units = requiredStatusUnitsForModule(module);
         if (!units.length) return [];
         const fmt = sourceFormatForModule(module);
-        const window = uploadWindowForModule(module);
-        const dates = datesBetween(window.start, window.end);
+        const window = fmt === "packaging" ? null : uploadWindowForModule(module);
+        const dates = window ? datesBetween(window.start, window.end) : packagingSourceDates(meta?.fileName, meta?.sourceRows);
+        const anchor = fmt === "packaging" ? businessDate : state.today;
         const entries = [];
         dates.forEach((date) => {
             units.forEach((unit) => {
-                const ceiling = addDays(state.today, Math.min(0, unit.offsetDays));
+                const ceiling = addDays(anchor, Math.min(0, unit.offsetDays));
                 if (ceiling && date > ceiling) return;
                 entries.push({ business_date: date, source_format: fmt, status_code: unit.statusCode, rule_key: unit.ruleKey });
             });
@@ -2185,26 +2187,22 @@
         return entries;
     }
 
-    // Пишется по окну, которое прога САМА показала оператору перед
-    // выгрузкой (факт запроса периода у WB), а не по датам реально
-    // попавших в файл строк -- иначе день без зависшего товара по
-    // статусу выглядел бы как "не проверено" (см. комментарий к
-    // миграции). Не блокирует сохранение задач при сбое -- это
-    // вспомогательный журнал, а не критичный путь.
-    async function logUploadCoverage(db, module) {
-        const entries = uploadCoverageEntries(module);
+    async function logUploadCoverage(db, module, businessDate, meta) {
+        const entries = uploadCoverageEntries(module, businessDate, meta);
         if (!entries.length) return;
         try {
-            const { error } = await db
-                .from("wms_upload_coverage_log")
-                .upsert(entries, { onConflict: "business_date,source_format,status_code,rule_key" });
-            if (error) throw error;
-            if (!state.coverageLog.dates) state.coverageLog.dates = new Map();
-            entries.forEach((entry) => {
-                const key = entry.status_code + "::" + entry.rule_key;
-                if (!state.coverageLog.dates.has(key)) state.coverageLog.dates.set(key, new Set());
-                state.coverageLog.dates.get(key).add(entry.business_date);
-            });
+            for (const chunk of chunkArray(entries, 100)) {
+                const { error } = await db
+                    .from("wms_upload_coverage_log")
+                    .upsert(chunk, { onConflict: "business_date,source_format,status_code,rule_key" });
+                if (error) throw error;
+                state.coverageLog.dates ||= new Map();
+                chunk.forEach((entry) => {
+                    const key = entry.status_code + "::" + entry.rule_key;
+                    if (!state.coverageLog.dates.has(key)) state.coverageLog.dates.set(key, new Set());
+                    state.coverageLog.dates.get(key).add(entry.business_date);
+                });
+            }
         } catch (error) {
             console.warn("coverage log save skipped:", error);
         }
@@ -20451,7 +20449,9 @@
         $("repeatUpload").classList.add("hidden");
         renderPreview(null);
         const existing = runForUpload(module, state.activeDate);
-        if (existing && !state.repeatUploadUnlocked) {
+        const packagingGap = sourceFormatForModule(module) === "packaging" && state.coverageLog.loaded
+            && !dayCoveredForModule(module, window.start);
+        if (existing && !state.repeatUploadUnlocked && !packagingGap) {
             $("workInstruction").classList.add("hidden");
             $("fileControls").innerHTML = "";
             $("fileControls").classList.add("hidden");
@@ -20465,7 +20465,9 @@
         $("workInstruction").classList.remove("hidden");
         $("fileControls").classList.remove("hidden");
         renderFileControls(module);
-        if (existing) {
+        if (packagingGap) {
+            setStatus("Есть непроверенные даты. Загрузите файл за указанный период.", "good");
+        } else if (existing) {
             $("repeatUpload").classList.remove("hidden");
             setStatus("Повторная выгрузка включена. Выберите файл, запись обновится без дублей.", "good");
         } else {
@@ -25115,6 +25117,7 @@
                 fileName: state.files.primary ? state.files.primary.name : "",
                 secondaryFileName: state.files.carrier ? state.files.carrier.name : "",
                 rowsCount: state.rows.primary ? state.rows.primary.length : 0,
+                sourceRows: state.rows.primary,
                 summary: summarizePreview(state.preview),
             }, (progress) => {
                 if (progress.phase === "after_sale_dedupe_start") {
@@ -25452,7 +25455,7 @@
         const skippedItems = [];
         if (!chunks.length) {
             uploadRun = await saveUploadRunOnly(db, run);
-            await logUploadCoverage(db, module);
+            await logUploadCoverage(db, module, businessDate, meta);
             return { ok: true, upserted_count: 0, upload_run: uploadRun, dedupe: prepared.stats, skipped_items: [] };
         }
         const progressContext = {
@@ -25494,7 +25497,7 @@
                 .single();
             if (!error && data) uploadRun = data;
         }
-        await logUploadCoverage(db, module);
+        await logUploadCoverage(db, module, businessDate, meta);
         return { ok: true, upserted_count: finalUpserted, upload_run: uploadRun, dedupe: prepared.stats, skipped_items: skippedItems };
     }
 
@@ -25560,7 +25563,8 @@
         const slotDates = Array.from(new Set(slot.modules.map((module) => dates[module]).filter(Boolean)));
         const note = slot.key === "main"
             ? "Выгрузите файл с " + formatRuDate(earliestDate(slotDates)) + " по " + formatRuDate(state.today) + "."
-            : "Нужная дата: " + slotDates.map(formatRuDate).join(", ") + ".";
+            : slot.key === "packaging" ? "Выгрузите файл за " + uploadWindowLabel(uploadWindowForModule("packaging")) + "."
+                : "Нужная дата: " + slotDates.map(formatRuDate).join(", ") + ".";
         $("masterSlots").innerHTML = (completed ? "<div class='master-step-list'>" + completed + "</div>" : "")
             + "<article class='slot-card master-step-card'><h4 class='slot-title'>" + escapeHtml(slot.title) + "</h4><p class='slot-note'>" + escapeHtml(note) + "</p><div class='file-row'><label class='btn btn-rect' for='master-" + slot.key + "'>Выбрать файл</label><input id='master-" + slot.key + "' class='file-input' type='file' accept='.xlsx,.xls,.csv'><span id='master-name-" + slot.key + "' class='file-name'>Файл пока не выбран</span></div></article>";
         const input = $("master-" + slot.key);
@@ -25842,6 +25846,7 @@
                     fileName: slot && state.master.fileNames[slot.key] ? state.master.fileNames[slot.key] : "",
                     secondaryFileName: item.module === "pm" && state.master.fileNames.carrier ? state.master.fileNames.carrier : "",
                     rowsCount: sourceRowsCountForMasterModule(item.module),
+                    sourceRows: slot && state.master.rows[slot.key],
                     summary: summarizePreview(item.preview),
                     afterSaleDedupeRows: masterAfterSaleTasks,
                 }, (progress) => {
