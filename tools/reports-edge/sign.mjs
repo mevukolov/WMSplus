@@ -1,0 +1,11 @@
+import {readFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {sign,verify} from 'node:crypto';
+const source=readFileSync('ReportsEdge/application.py','utf8');
+const version=source.match(/^VERSION = "(\d+\.\d+)"$/m)[1];
+const payload=Buffer.from(JSON.stringify({version,source}));
+const signature=sign(null,payload,readFileSync(homedir()+'/.config/reports-edge/sign.pem'));
+if(!verify(null,payload,readFileSync('ReportsEdge/public.pem'),signature))throw Error('wrong signing key');
+const bundle=JSON.stringify({payload:payload.toString('base64'),signature:signature.toString('base64')});
+if(bundle.length>500000)throw Error('size');
+console.log(`insert into public.report_release(singleton,version,bundle) values(true,'${version}','${bundle}') on conflict(singleton) do update set version=excluded.version,bundle=excluded.bundle where string_to_array(excluded.version,'.')::int[]>string_to_array(report_release.version,'.')::int[] returning version;`);
